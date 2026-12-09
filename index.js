@@ -32,6 +32,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { screenObserve, screenZoom } from './lib/observe.js'
 import { stealthNavigate, stealthType, stealthClick, stealthRead, stealthClose } from './lib/stealth.js'
 import { useredgeOpen, useredgeRead, useredgeClose, useredgeRestore } from './lib/useredge.js'
+import { headlessNavigate, headlessRead, headlessEval, headlessClose } from './lib/headless.js'
 import {
   click, doubleClick, rightClick, typeText, key, scroll, drag, wait, listApps, launchApp,
 } from './lib/actions.js'
@@ -441,6 +442,36 @@ export function apply(ctx, config) {
     parameters: {},
     output: OUT(),
     execute: wrap('useredge_restore', async () => useredgeRestore()),
+  }))
+
+  // ---- 无窗口浏览器工具（headless，零窗口零干扰，登录态持久化）----
+  ctx.tools.register(defineTool({
+    name: 'headless_navigate',
+    description: '无窗口打开网页：用 headless 浏览器打开 URL（完全没有窗口，不会出现在屏幕上、不抢焦点、不显示操作过程）。登录态保存在隔离 profile，登录过的网站后续免登录。',
+    parameters: { url: { type: 'string', required: true, description: '目标 URL（http/https）。' } },
+    output: OUT(),
+    execute: wrap('headless_navigate', async (args) => headlessNavigate(args.url)),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'headless_read',
+    description: '读取无窗口浏览器当前页面文本（可传 CSS 选择器只读某元素）。完全没有窗口操作过程。',
+    parameters: { selector: { type: 'string', description: '可选：CSS 选择器，只返回该元素的文本。' } },
+    output: OUT(),
+    execute: wrap('headless_read', async (args) => headlessRead(args.selector)),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'headless_eval',
+    description: '在无窗口浏览器页面执行 JavaScript（用于登录填表、点击按钮、提取结构化内容等）。表达式必须返回结果。',
+    parameters: { expression: { type: 'string', required: true, description: 'JavaScript 表达式。' } },
+    output: OUT(),
+    execute: wrap('headless_eval', async (args) => headlessEval(args.expression)),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'headless_close',
+    description: '关闭无窗口浏览器（登录态会保留在隔离 profile，下次免登录）。',
+    parameters: {},
+    output: OUT(),
+    execute: wrap('headless_close', async () => headlessClose()),
   }))
 
   ctx.logger?.info('dsh-computer-use: 17 个工具已注册（12 基础工具 + stealth_navigate / stealth_type / stealth_click / stealth_read / stealth_close）')
