@@ -33,7 +33,7 @@ import { screenObserve, screenZoom } from './lib/observe.js'
 import { stealthNavigate, stealthType, stealthClick, stealthRead, stealthClose } from './lib/stealth.js'
 import { useredgeOpen, useredgeRead, useredgeClose, useredgeRestore } from './lib/useredge.js'
 import { headlessNavigate, headlessRead, headlessEval, headlessClose, headlessLogin, headlessLoginDone } from './lib/headless.js'
-import { bridgeStatus, bridgeOpen, bridgeNavigate, bridgeRead, bridgeEval, bridgeClick, bridgeUpload, bridgeClose } from './lib/bridge.js'
+import { bridgeStatus, bridgeOpen, bridgeNavigate, bridgeRead, bridgeEval, bridgeClick, bridgeUpload, bridgeScreenshot, bridgeClose } from './lib/bridge.js'
 import {
   click, doubleClick, rightClick, typeText, key, scroll, drag, wait, listApps, launchApp,
 } from './lib/actions.js'
@@ -541,6 +541,28 @@ export function apply(ctx, config) {
     },
     output: OUT(),
     execute: wrap('bridge_upload', async (args) => bridgeUpload(args.selector, args.files)),
+  }))
+  // 截图：保存为附件并返回图片块（模型直接看图）
+  ctx.tools.register(defineTool({
+    name: 'bridge_screenshot',
+    description: '截取后台标签页画面（不抢焦点、不显示操作过程），以图片返回，模型可直接看图。',
+    parameters: {
+      format: { type: 'string', enum: ['jpeg', 'png'], description: '可选：默认 jpeg。' },
+      quality: { type: 'integer', description: '可选：jpeg 质量 1-100，默认 70。' },
+    },
+    output: { ...OUT({ ...IMAGE_FIELD }), render: renderWithImage },
+    execute: wrap('bridge_screenshot', async (args) => {
+      const shot = await bridgeScreenshot(args.format, args.quality)
+      if (!shot.ok) return { ok: false, result: shot.result }
+      const attachments = ctx.get?.('attachments')
+      if (!attachments) return { ok: false, result: '当前环境未挂载 attachments，无法返回图片。' }
+      const data = Buffer.from(shot.data, 'base64')
+      const ref = await attachments.saveImage({ data, mediaType: shot.mime, name: 'bridge-shot.' + (shot.mime === 'image/png' ? 'png' : 'jpg') })
+      return { ok: true, result: '已截取后台标签页画面。', image: {
+        attachmentId: ref.attachmentId, mediaType: ref.mediaType, bytes: ref.bytes,
+        width: ref.width, height: ref.height, name: ref.name,
+      } }
+    }),
   }))
   ctx.logger?.info('dsh-computer-use: 19 tools registered (12 base + 5 stealth + 4 headless incl login)')
 }
