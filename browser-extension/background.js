@@ -98,6 +98,19 @@ async function handleRequest(msg) {
         result = { ok: true, value: await evaluate(params.tabId, expr) };
         break;
       }
+      case 'upload': {
+        // Set files on a file input WITHOUT opening the OS file dialog.
+        // Uses CDP DOM.setFileInputFiles (works in background, no focus steal).
+        const tabId = params.tabId;
+        const selector = params.selector || 'input[type=file]';
+        await cdp(tabId, 'DOM.enable');
+        const { root } = await cdp(tabId, 'DOM.getDocument');
+        const { nodeId } = await cdp(tabId, 'DOM.querySelector', { nodeId: root.nodeId, selector });
+        if (!nodeId) throw new Error('未找到文件输入框: ' + selector);
+        await cdp(tabId, 'DOM.setFileInputFiles', { files: params.files, nodeId });
+        result = { ok: true, value: '已设置 ' + params.files.length + ' 个文件（未打开系统窗口）' };
+        break;
+      }
       case 'close_tab': await closeTab(params.tabId); result = { ok: true }; break;
       case 'list_tabs': {
         const tabs = await new Promise((r) => chrome.tabs.query({}, r));

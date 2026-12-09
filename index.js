@@ -1,538 +1,74 @@
 /**
- * dsh-computer-use —— Computer Use 插件：给 harness-desktop 增加"虚拟鼠标真人操作"。
- *
- * 工具集（Hermes 风格，模型友好）：
- *   screen_observe          看屏幕：AX 编号树 + 坐标 / 原生直读 / 视觉观察者
- *   screen_zoom             区域截图直读（≤500px JPEG，细节放大看）
- *   computer_click          点击（element 编号 或 x/y 坐标）
- *   computer_double_click   双击
- *   computer_right_click    右键
- *   computer_type           文本输入
- *   computer_key            按键 / 快捷键
- *   computer_scroll         滚动
- *   computer_drag           拖拽
- *   computer_wait           等待 / 轮询间隔
- *   app_list                列出应用
- *   app_launch              启动应用
- *
- * 视觉能力（原生接入）：
- *   - mode="native"：截图经 attachments 持久化后以图片块返回，主对话模型
- *     （如 deepseek-v4-flash-vision-exp）直接看图 —— 零外部 API、零额外 key。
- *   - mode="vision"：DeepSeek 视觉观察者（ctx.llm）结构化描述截图（免 ZHIPU key），
- *     不可用时回退 GLM 免费模型。
- *   - ax：零成本 AX 树；AX 树为空时自动降级 native → vision → ax。
- *
- * 安全设计（P1 已内建，P3 深化）：
- *   - 观察快照 TTL：过期后拒绝动作，必须重新观察（element_token 引擎侧双重校验）
- *   - 动作一律要求先 screen_observe（无快照直接拒绝，杜绝盲操作）
+ * dsh-computer-use — 浏览器桥接（opencode 风格）。
+ * 仅保留 bridge_* 工具：后台标签页、复用登录态、不抢焦点。
  */
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-
-import { screenObserve, screenZoom } from './lib/observe.js'
-import { stealthNavigate, stealthType, stealthClick, stealthRead, stealthClose } from './lib/stealth.js'
-import { useredgeOpen, useredgeRead, useredgeClose, useredgeRestore } from './lib/useredge.js'
-import { headlessNavigate, headlessRead, headlessEval, headlessClose, headlessLogin, headlessLoginDone } from './lib/headless.js'
-import { bridgeStatus, bridgeOpen, bridgeNavigate, bridgeRead, bridgeEval, bridgeClick, bridgeClose } from './lib/bridge.js'
 import {
-  click, doubleClick, rightClick, typeText, key, scroll, drag, wait, listApps, launchApp,
-} from './lib/actions.js'
-import { guard } from './lib/guard.js'
-import { cuaCall, CUA_SESSION } from './lib/cua.js'
+  bridgeStatus, bridgeOpen, bridgeNavigate, bridgeRead,
+  bridgeEval, bridgeClick, bridgeUpload, bridgeClose,
+} from './lib/bridge.js'
 
 export const name = 'dsh-computer-use'
+export const inject = ['tools']
 
-export const inject = ['tools', 'approval']
+export const Config = z.object({})
 
-/** 插件配置。 */
-export const Config = z.object({
-  /** 观察快照的有效期（毫秒）。 */
-  ttlMs: z.number().default(30000),
-  /** screen_observe 最多返回多少编号元素。 */
-  maxElements: z.number().default(500),
-  /** 区域限制：允许操作的应用名白名单（空 = 不限制）。 */
-  allowedApps: z.array(z.string()).default([]),
-  /** 虚拟光标主题 id（空 = 不设置，用引擎默认）。 */
-  cursorTheme: z.string().default('com.dsh.computeruse.rainbow'),
-  /** 原生直读截图策略：auto（PNG 超限额时自动降级 zoom JPEG）/ full（始终原图 PNG）/ compact（始终 ≤500px JPEG）。 */
-  nativeImage: z.union(['auto', 'full', 'compact']).default('auto'),
-  /** Mode D 观察者 provider 路由。 */
-  visionProvider: z.string().default('deepseek-official'),
-  /** Mode D 观察者模型（需声明 image 输入）。 */
-  visionModel: z.string().default('deepseek-v4-flash-vision-exp'),
-  /** 仅后台操作：默认 true，任何动作都不抢占前台焦点；需要前置时逐次传 foreground:true。 */
-  backgroundOnly: z.boolean().default(true),
-})
-
-/** 统一输出 schema：ok + result 文本。 */
-const OUT = (extra = {}) => ({
+const OUT = () => ({
   schema: {
-    type: 'object',
-    additionalProperties: false,
+    type: 'object', additionalProperties: false,
     properties: {
       ok: { type: 'boolean', required: true },
       result: { type: 'string', required: true },
-      ...extra,
     },
   },
-  render: (_args, value) => [{ type: 'text', text: value.result }],
+  render: (_a, v) => [{ type: 'text', text: v.result }],
 })
 
-/** 图片块输出 schema 段（native 直读工具共用）。 */
-const IMAGE_FIELD = {
-  image: {
-    type: 'object',
-    additionalProperties: false,
-    properties: {
-      attachmentId: { type: 'string', required: true },
-      mediaType: { type: 'string', enum: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'], required: true },
-      bytes: { type: 'integer', required: true },
-      width: { oneOf: [{ type: 'integer' }, { type: 'null' }] },
-      height: { oneOf: [{ type: 'integer' }, { type: 'null' }] },
-      name: { type: 'string' },
-    },
-  },
-}
-
-/** render：值含 image 时追加图片块（主模型原生直读）。 */
-export function renderWithImage(_args, value) {
-  if (!value.image) return [{ type: 'text', text: value.result }]
-  return [
-    { type: 'text', text: value.result },
-    {
-      type: 'image',
-      attachment: {
-        attachmentId: value.image.attachmentId,
-        mediaType: value.image.mediaType,
-        bytes: value.image.bytes,
-        width: value.image.width,
-        height: value.image.height,
-        ...value.image.name === undefined ? {} : { name: value.image.name },
-      },
-    },
-  ]
-}
-
-/** 统一的坐标/编号参数块（坐标 = 窗口本地截图像素）。 */
-const FOREGROUND_PARAM = {
-  foreground: {
-    type: 'boolean',
-    description: '可选：仅本次操作允许短暂前置窗口（默认 false 全程后台不抢焦点）。仅在驱动报告后台不可达时需要。',
-  },
-}
-
-const TARGET_PARAMS = {
-  element: {
-    type: 'integer',
-    description: 'screen_observe 输出的元素编号（如 5）。与 x/y 二选一，优先。',
-  },
-  x: {
-    type: 'integer',
-    description: '窗口本地截图像素 x（screen_observe 的截图坐标系，模型所见即所点）。与 element 二选一。',
-  },
-  y: {
-    type: 'integer',
-    description: '窗口本地截图像素 y。',
-  },
-}
-
 export function apply(ctx, config) {
-  const cfg = {
-    ttlMs: config.ttlMs,
-    maxElements: config.maxElements,
-    allowedApps: Array.isArray(config.allowedApps) ? config.allowedApps : [],
-    cursorTheme: config.cursorTheme,
-    nativeImage: config.nativeImage || 'auto',
-    visionProvider: config.visionProvider || 'deepseek-official',
-    visionModel: config.visionModel || 'deepseek-v4-flash-vision-exp',
-    backgroundOnly: config.backgroundOnly !== false,
-  }
+  const reg = (name, description, parameters, impl) =>
+    ctx.tools.register(defineTool({
+      name, description, parameters, output: OUT(),
+      execute: async (args) => {
+        try { return await impl(args) }
+        catch (e) { return { ok: false, result: '✗ ' + (e?.message || e) } }
+      },
+    }))
 
-  // 初始化虚拟光标：声明统一会话 + 应用主题（异步，不阻塞插件加载）
-  cuaCall('start_session', { session: CUA_SESSION }).catch(() => undefined)
-  if (cfg.cursorTheme) {
-    cuaCall('set_agent_cursor_theme', { session: CUA_SESSION, theme_id: cfg.cursorTheme })
-      .catch(() => undefined)
-  }
+  reg('bridge_status', '检查浏览器桥接：relay 和扩展是否已连接。', {},
+    async () => bridgeStatus())
 
-  /** 统一包装：先过安全护栏，再执行实现（exec 透传给需要 route 的实现）。 */
-  const wrap = (toolName, impl) => async (args, exec) => {
-    try {
-      const g = await guard(ctx, cfg, toolName, args, exec)
-      if (!g.ok) return { ok: false, result: `✗ ${g.reason}` }
-      return await impl(args, cfg, exec)
-    } catch (err) {
-      return { ok: false, result: `✗ ${err.message}` }
-    }
-  }
+  reg('bridge_open', '在你的浏览器开后台标签页打开 URL。复用你的登录态，不激活、不抢焦点、不显示操作过程。需先装 DSH Browser Bridge 扩展。',
+    { url: { type: 'string', required: true, description: '目标 URL（http/https）。' } },
+    async (a) => bridgeOpen(a.url))
 
-  ctx.tools.register(defineTool({
-    name: 'screen_observe',
-    description:
-      '观察屏幕：对目标窗口生成"编号 + 控件 + 坐标"的界面树（AX 语义，零视觉 token 成本）。' +
-      '操作电脑前必须先调用本工具取得快照；之后用 computer_click(element=[编号]) 或 computer_click(x=,y=) 操作（坐标为窗口本地截图像素）。' +
-      'mode 选择：ax（默认，零成本树）/ vision（DeepSeek 视觉观察者结构化描述，免 ZHIPU key）/ native（截图直读，当前对话模型直接看图，需模型支持图片输入）。' +
-      'AX 树无法解析（游戏/Canvas/Electron）时自动降级：native（若当前模型支持图片）→ vision → ax。' +
-      '快照默认 30 秒过期，过期后需重新观察。',
-    parameters: {
-      window: {
-        type: 'string',
-        description: '可选：目标窗口，传应用名、进程 PID、窗口 ID 或标题子串（如 "访达"）。优先使用准确的应用名。缺省选最前窗口。',
-      },
-      mode: {
-        type: 'string',
-        enum: ['ax', 'vision', 'native'],
-        description: 'ax（默认）= 零成本的界面树；vision = 视觉观察者描述；native = 截图直读（模型直接看图）。',
-      },
-      query: {
-        type: 'string',
-        description: '可选：按控件标签过滤界面树（如 "提交"）。',
-      },
-      maxElements: {
-        type: 'integer',
-        description: '可选：最多返回多少个编号元素（防上下文爆炸）。',
-      },
+  reg('bridge_navigate', '在当前后台标签页导航到 URL。',
+    { url: { type: 'string', required: true } },
+    async (a) => bridgeNavigate(a.url))
+
+  reg('bridge_read', '读取当前后台标签页文本。传 selector 只读某个 CSS 元素的文本。',
+    { selector: { type: 'string', description: '可选 CSS 选择器。' } },
+    async (a) => bridgeRead(a.selector))
+
+  reg('bridge_eval', '在后台标签页执行 JavaScript 表达式并返回结果（用于登录填表、提取结构化内容）。',
+    { expression: { type: 'string', required: true } },
+    async (a) => bridgeEval(a.expression))
+
+  reg('bridge_click', '点击后台标签页的元素（CSS 选择器）。',
+    { selector: { type: 'string', required: true } },
+    async (a) => bridgeClick(a.selector))
+
+  reg('bridge_upload', '给后台标签页的文件输入框直接设置本地文件（CDP，不弹出系统文件选择窗口）。',
+    {
+      selector: { type: 'string', description: '可选：文件输入框 CSS 选择器，默认 input[type=file]。' },
+      files: { type: 'array', items: { type: 'string' }, required: true, description: '本地文件绝对路径数组。' },
     },
-    output: { ...OUT({
-      window: { type: 'object', additionalProperties: false, properties: {
-        pid: { type: 'integer' }, windowId: { type: 'integer' },
-        app: { type: 'string' }, title: { type: 'string' },
-      } },
-      elementCount: { type: 'integer' },
-      mode: { type: 'string' },
-      elements: {
-        type: 'array',
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            index: { type: 'integer' }, role: { type: 'string' },
-            label: { type: 'string' },
-            x: { oneOf: [{ type: 'integer' }, { type: 'null' }] },
-            y: { oneOf: [{ type: 'integer' }, { type: 'null' }] },
-          },
-        },
-      },
-      screenshotFile: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-      ...IMAGE_FIELD,
-    }), render: renderWithImage },
-    execute: wrap('screen_observe', (args, cfg2, exec) => screenObserve(ctx, args, cfg2, exec)),
-  }))
+    async (a) => bridgeUpload(a.selector, a.files))
 
-  ctx.tools.register(defineTool({
-    name: 'screen_zoom',
-    description:
-      '区域截图直读：裁剪窗口某块区域（截图像素坐标）为 ≤500px JPEG 并以图片返回，当前对话模型直接看图。' +
-      '用于"放大某块区域细看"（小字、图标、图表），图片 token 远小于整窗截图。' +
-      '坐标范围可用 screen_observe 的结果里的窗口截图尺寸（截图像素）估算；返回的图片即所见区域，' +
-      '之后 computer_click(x=,y=) 的坐标仍指整窗截图像素 —— 若需要点击 zoom 图内坐标，请先看参照。',
-    parameters: {
-      pid: { type: 'integer', description: '可选：目标窗口所属进程 pid（screen_observe 输出）；缺省按 window_id 解析。' },
-      window_id: { type: 'integer', required: true, description: '目标窗口 id（screen_observe 或 app_list 输出）。' },
-      x1: { type: 'integer', description: '可选：区域左边界（整窗截图像素），默认 0。' },
-      y1: { type: 'integer', description: '可选：区域上边界，默认 0。' },
-      x2: { type: 'integer', description: '可选：区域右边界，默认窗口截图宽。' },
-      y2: { type: 'integer', description: '可选：区域下边界，默认窗口截图高。' },
-    },
-    output: { ...OUT(IMAGE_FIELD), render: renderWithImage },
-    execute: wrap('screen_zoom', (args, cfg2, exec) => screenZoom(ctx, args, cfg2, exec)),
-  }))
+  reg('bridge_close', '关闭当前后台标签页。', {},
+    async () => bridgeClose())
 
-  ctx.tools.register(defineTool({
-    name: 'computer_click',
-    description: '点击：传入 screen_observe 输出的元素编号（element），或窗口截图像素坐标（x,y）。点击的是 cua-driver 的虚拟光标，不抢真实鼠标。',
-    parameters: { ...TARGET_PARAMS, ...FOREGROUND_PARAM, count: { type: 'integer', description: '可选：点击次数，默认 1。' } },
-    output: OUT(),
-    execute: wrap('computer_click', (args, cfg2, exec) => click(args, cfg2, { foreground: args.foreground === true, backgroundOnly: cfg2.backgroundOnly, agent: exec?.agent, signal: exec?.signal })),
-  }))
-
-  ctx.tools.register(defineTool({
-    name: 'computer_double_click',
-    description: '双击：element 编号 或 x/y 坐标。',
-    parameters: { ...TARGET_PARAMS, ...FOREGROUND_PARAM },
-    output: OUT(),
-    execute: wrap('computer_double_click', (args, cfg2, exec) => doubleClick(args, cfg2, { foreground: args.foreground === true, backgroundOnly: cfg2.backgroundOnly, agent: exec?.agent, signal: exec?.signal })),
-  }))
-
-  ctx.tools.register(defineTool({
-    name: 'computer_right_click',
-    description: '右键点击：element 编号 或 x/y 坐标。',
-    parameters: { ...TARGET_PARAMS, ...FOREGROUND_PARAM },
-    output: OUT(),
-    execute: wrap('computer_right_click', (args, cfg2, exec) => rightClick(args, cfg2, { foreground: args.foreground === true, backgroundOnly: cfg2.backgroundOnly, agent: exec?.agent, signal: exec?.signal })),
-  }))
-
-  ctx.tools.register(defineTool({
-    name: 'computer_type',
-    description: '文本输入：向当前焦点（或指定元素）输入一段文本。若驱动拒绝后台投递，前台重试会先请求本次用户批准并可能切换窗口焦点。不要在密码框使用——密码必须由用户本人输入（敏感输入保护）。',
-    parameters: {
-      text: { type: 'string', required: true, description: '要输入的文本。' },
-      element: TARGET_PARAMS.element,
-      ...FOREGROUND_PARAM,
-    },
-    output: OUT(),
-    execute: wrap('computer_type', (args, cfg2, exec) => typeText(args, cfg2, {
-      approval: ctx.approval,
-      agent: exec?.agent,
-      signal: exec?.signal,
-      foreground: args.foreground === true,
-      backgroundOnly: cfg2.backgroundOnly,
-    })),
-  }))
-
-  ctx.tools.register(defineTool({
-    name: 'computer_key',
-    description: '按键 / 快捷键：如 return、tab、escape、cmd+c、shift+tab。若驱动拒绝后台投递，前台重试会先请求本次用户批准并可能切换窗口焦点。',
-    parameters: {
-      key: { type: 'string', required: true, description: '按键名或组合（示例: return / cmd+c / shift+tab / cmd+shift+p）。' },
-      ...FOREGROUND_PARAM,
-    },
-    output: OUT(),
-    execute: wrap('computer_key', (args, cfg2, exec) => key(args, cfg2, {
-      approval: ctx.approval,
-      agent: exec?.agent,
-      signal: exec?.signal,
-      foreground: args.foreground === true,
-      backgroundOnly: cfg2.backgroundOnly,
-    })),
-  }))
-
-  ctx.tools.register(defineTool({
-    name: 'computer_scroll',
-    description: '滚动：在目标窗口内向上/下/左/右滚动。',
-    parameters: {
-      direction: { type: 'string', enum: ['up', 'down', 'left', 'right'], description: '滚动方向，默认 down。' },
-      amount: { type: 'integer', description: '可选：滚动格数，默认 3。' },
-      element: TARGET_PARAMS.element,
-      ...FOREGROUND_PARAM,
-    },
-    output: OUT(),
-    execute: wrap('computer_scroll', (args, cfg2, exec) => scroll(args, cfg2, { foreground: args.foreground === true, backgroundOnly: cfg2.backgroundOnly, agent: exec?.agent, signal: exec?.signal })),
-  }))
-
-  ctx.tools.register(defineTool({
-    name: 'computer_drag',
-    description: '拖拽：在快照窗口内从 (from_x,from_y) 拖到 (to_x,to_y)，坐标为窗口本地截图像素。',
-    parameters: {
-      from_x: { type: 'integer', required: true, description: '起点 x（截图像素）。' },
-      from_y: { type: 'integer', required: true, description: '起点 y。' },
-      to_x: { type: 'integer', required: true, description: '终点 x。' },
-      to_y: { type: 'integer', required: true, description: '终点 y。' },
-      duration_ms: { type: 'integer', description: '可选：拖拽耗时毫秒，默认 500。' },
-      ...FOREGROUND_PARAM,
-    },
-    output: OUT(),
-    execute: wrap('computer_drag', (args, cfg2, exec) => drag(args, cfg2, { foreground: args.foreground === true, backgroundOnly: cfg2.backgroundOnly, agent: exec?.agent, signal: exec?.signal })),
-  }))
-
-  ctx.tools.register(defineTool({
-    name: 'computer_wait',
-    description: '等待：暂停一段时间（如等待界面加载/动画完成），不调用引擎。',
-    parameters: {
-      ms: { type: 'integer', required: true, description: '等待毫秒数（1-60000）。' },
-    },
-    output: OUT(),
-    execute: wrap('computer_wait', (args) => wait(args)),
-  }))
-
-  ctx.tools.register(defineTool({
-    name: 'app_list',
-    description: '列出当前正在运行的应用（名称 + pid），用于选择要操作的目标。',
-    parameters: {},
-    output: OUT({ apps: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          name: { type: 'string' }, pid: { type: 'integer' }, active: { type: 'boolean' },
-        },
-      },
-    } }),
-    execute: wrap('app_list', () => listApps()),
-  }))
-
-  ctx.tools.register(defineTool({
-    name: 'app_launch',
-    description: '启动一个应用（后台启动，不抢焦点；可选 bring_to_front 前置到前台）。用于"打开应用"这一步。',
-    parameters: {
-      name: {
-        type: 'string',
-        description: '应用显示名（如 "备忘录"）。与 bundle_id 二选一。',
-      },
-      bundle_id: {
-        type: 'string',
-        description: '应用 bundle id（如 com.apple.Notes）。优先于 name。',
-      },
-      bring_to_front: {
-        type: 'boolean',
-        description: '可选：启动后是否前置到前台（默认 false，后台启动）。',
-      },
-      creates_new_instance: {
-        type: 'boolean',
-        description: '可选：强制启动新实例（open -n），用于并发多会话隔离。',
-      },
-    },
-    output: OUT({ pid: { oneOf: [{ type: 'integer' }, { type: 'null' }] } }),
-    execute: wrap('app_launch', (args) => launchApp(args)),
-  }))
-
-  // ---- 隐形浏览器工具（独立 Edge，Z 序底层，不抢焦点，CDP 通道）----
-  ctx.tools.register(defineTool({
-    name: 'stealth_navigate',
-    description: '隐形打开网页：在独立的 Edge 实例中打开 URL（隔离实例，窗口最小化不抢焦点，不触碰你自己的浏览器标签页，全程不显示操作过程）。隔离实例没有你的登录态，需要登录的网站首次须在隔离实例内登录。',
-    parameters: { url: { type: 'string', required: true, description: '目标 URL（http/https）。' } },
-    output: OUT(),
-    execute: wrap('stealth_navigate', async (args) => stealthNavigate(args.url)),
-  }))
-  ctx.tools.register(defineTool({
-    name: 'stealth_type',
-    description: '隐形输入：在隔离 Edge 页面输入框中注入文本（不显示、不抢焦点）。URL 直接导航。',
-    parameters: { text: { type: 'string', required: true }, query: { type: 'string', description: '可选：目标输入框语义关键词。' } },
-    output: OUT(),
-    execute: wrap('stealth_type', async (args) => stealthType(args.text, args.query)),
-  }))
-  ctx.tools.register(defineTool({
-    name: 'stealth_click',
-    description: '隐形点击：在隔离 Edge 页面点击元素（不显示、不抢焦点、无光标移动）。',
-    parameters: { query: { type: 'string', description: '可选：目标元素语义关键词。' } },
-    output: OUT(),
-    execute: wrap('stealth_click', async (args) => stealthClick(args.query)),
-  }))
-  ctx.tools.register(defineTool({
-    name: 'stealth_read',
-    description: '隐形读取：读取隔离 Edge 页面的语义内容（不显示、不抢焦点）。',
-    parameters: { query: { type: 'string', description: '可选：只返回匹配内容。' } },
-    output: OUT(),
-    execute: wrap('stealth_read', async (args) => stealthRead(args.query)),
-  }))
-  ctx.tools.register(defineTool({
-    name: 'stealth_close',
-    description: '关闭隐形浏览器：结束隔离 Edge 会话。',
-    parameters: {},
-    output: OUT(),
-    execute: wrap('stealth_close', async () => stealthClose()),
-  }))
-
-  // ---- 用户 Edge 工具（复用登录态，新标签页，最小干扰）----
-  ctx.tools.register(defineTool({
-    name: 'useredge_open',
-    description: '用你自己的 Edge 打开网页（新标签页，复用你的登录态，不改动现有标签页，窗口不抢焦点）。需要登录的网站用这个。',
-    parameters: { url: { type: 'string', required: true, description: '目标 URL（http/https）。' } },
-    output: OUT(),
-    execute: wrap('useredge_open', async (args) => useredgeOpen(args.url)),
-  }))
-  ctx.tools.register(defineTool({
-    name: 'useredge_read',
-    description: '后台读取 useredge_open 打开的独立窗口内容（UIA 树，最小化状态下正常，不显示操作过程）。',
-    parameters: { query: { type: 'string', description: '可选：只返回包含该关键词的行。' } },
-    output: OUT(),
-    execute: wrap('useredge_read', async (args) => useredgeRead(args.query)),
-  }))
-  ctx.tools.register(defineTool({
-    name: 'useredge_close',
-    description: '清除 useredge_open 的记录（不自动关闭标签页，避免误关你正在看的页面）。',
-    parameters: {},
-    output: OUT(),
-    execute: wrap('useredge_close', async () => useredgeClose()),
-  }))
-
-  ctx.tools.register(defineTool({
-    name: 'useredge_restore',
-    description: '只恢复 useredge_open 打开的独立窗口（其他 Edge 窗口不受影响）。',
-    parameters: {},
-    output: OUT(),
-    execute: wrap('useredge_restore', async () => useredgeRestore()),
-  }))
-
-  // ---- 无窗口浏览器工具（headless，零窗口零干扰，登录态持久化）----
-  ctx.tools.register(defineTool({
-    name: 'headless_navigate',
-    description: '无窗口打开网页：用 headless 浏览器打开 URL（完全没有窗口，不会出现在屏幕上、不抢焦点、不显示操作过程）。登录态保存在隔离 profile，登录过的网站后续免登录。',
-    parameters: { url: { type: 'string', required: true, description: '目标 URL（http/https）。' } },
-    output: OUT(),
-    execute: wrap('headless_navigate', async (args) => headlessNavigate(args.url)),
-  }))
-  ctx.tools.register(defineTool({
-    name: 'headless_read',
-    description: '读取无窗口浏览器当前页面文本（可传 CSS 选择器只读某元素）。完全没有窗口操作过程。',
-    parameters: { selector: { type: 'string', description: '可选：CSS 选择器，只返回该元素的文本。' } },
-    output: OUT(),
-    execute: wrap('headless_read', async (args) => headlessRead(args.selector)),
-  }))
-  ctx.tools.register(defineTool({
-    name: 'headless_eval',
-    description: '在无窗口浏览器页面执行 JavaScript（用于登录填表、点击按钮、提取结构化内容等）。表达式必须返回结果。',
-    parameters: { expression: { type: 'string', required: true, description: 'JavaScript 表达式。' } },
-    output: OUT(),
-    execute: wrap('headless_eval', async (args) => headlessEval(args.expression)),
-  }))
-  ctx.tools.register(defineTool({
-    name: 'headless_close',
-    description: '关闭无窗口浏览器（登录态会保留在隔离 profile，下次免登录）。',
-    parameters: {},
-    output: OUT(),
-    execute: wrap('headless_close', async () => headlessClose()),
-  }))
-
-  ctx.tools.register(defineTool({
-    name: 'headless_login',
-    description: '一次性登录：用与无窗口浏览器相同的独立 profile 开一个可见 Edge 窗口，你在里面手动登录网站（如洛谷）。登录态保存后所有 headless_* 工具都可免登录访问。登录完调用 headless_login_done。',
-    parameters: { url: { type: 'string', description: '可选：登录页 URL，默认洛谷登录页。' } },
-    output: OUT(),
-    execute: wrap('headless_login', async (args) => headlessLogin(args.url)),
-  }))
-  ctx.tools.register(defineTool({
-    name: 'headless_login_done',
-    description: '登录完成后调用：关闭一次性登录窗口，登录态已保存，之后 headless 工具全部免登录。',
-    parameters: {},
-    output: OUT(),
-    execute: wrap('headless_login_done', async () => headlessLoginDone()),
-  }))
-  // ---- 浏览器扩展桥接工具（opencode 风格：后台标签页、复用你的登录态、不抢焦点）----
-  ctx.tools.register(defineTool({
-    name: 'bridge_status',
-    description: '检查浏览器扩展桥接状态（relay 和扩展是否已连接）。',
-    parameters: {}, output: OUT(),
-    execute: wrap('bridge_status', async () => bridgeStatus()),
-  }))
-  ctx.tools.register(defineTool({
-    name: 'bridge_open',
-    description: '在你自己的浏览器里打开【后台标签页】（复用你的登录态，不抢焦点、不会出现在顶层、不显示操作过程）。需先在日常 Edge/Chrome 安装 DSH Browser Bridge 扩展。',
-    parameters: { url: { type: 'string', required: true, description: '目标 URL。' } }, output: OUT(),
-    execute: wrap('bridge_open', async (args) => bridgeOpen(args.url)),
-  }))
-  ctx.tools.register(defineTool({
-    name: 'bridge_navigate',
-    description: '在当前后台标签页导航到 URL。',
-    parameters: { url: { type: 'string', required: true } }, output: OUT(),
-    execute: wrap('bridge_navigate', async (args) => bridgeNavigate(args.url)),
-  }))
-  ctx.tools.register(defineTool({
-    name: 'bridge_read',
-    description: '读取当前后台标签页的文本内容（可传 CSS 选择器只读某元素）。',
-    parameters: { selector: { type: 'string' } }, output: OUT(),
-    execute: wrap('bridge_read', async (args) => bridgeRead(args.selector)),
-  }))
-  ctx.tools.register(defineTool({
-    name: 'bridge_eval',
-    description: '在当前后台标签页执行 JavaScript（登录填表、点击、提取内容）。',
-    parameters: { expression: { type: 'string', required: true } }, output: OUT(),
-    execute: wrap('bridge_eval', async (args) => bridgeEval(args.expression)),
-  }))
-  ctx.tools.register(defineTool({
-    name: 'bridge_click',
-    description: '点击当前后台标签页的元素（CSS 选择器）。',
-    parameters: { selector: { type: 'string', required: true } }, output: OUT(),
-    execute: wrap('bridge_click', async (args) => bridgeClick(args.selector)),
-  }))
-  ctx.tools.register(defineTool({
-    name: 'bridge_close',
-    description: '关闭当前后台标签页。',
-    parameters: {}, output: OUT(),
-    execute: wrap('bridge_close', async () => bridgeClose()),
-  }))
-  ctx.logger?.info('dsh-computer-use: 19 tools registered (12 base + 5 stealth + 4 headless incl login)')
+  ctx.logger?.info('dsh-computer-use: 8 bridge tools registered')
 }
 
 export default { name, inject, Config, apply }
