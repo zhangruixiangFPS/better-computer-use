@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "DSH Browser Bridge",
+  "version": "1.0.0",
+  "description": "Let DeepSeek Harness drive your browser in background tabs using your existing login state.",
+  "permissions": ["debugger", "tabs", "tabGroups", "scripting", "webNavigation", "storage"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "DSH Browser Bridge" }
+}

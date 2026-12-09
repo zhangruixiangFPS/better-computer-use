@@ -32,7 +32,8 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { screenObserve, screenZoom } from './lib/observe.js'
 import { stealthNavigate, stealthType, stealthClick, stealthRead, stealthClose } from './lib/stealth.js'
 import { useredgeOpen, useredgeRead, useredgeClose, useredgeRestore } from './lib/useredge.js'
-import { headlessNavigate, headlessRead, headlessEval, headlessClose } from './lib/headless.js'
+import { headlessNavigate, headlessRead, headlessEval, headlessClose, headlessLogin, headlessLoginDone } from './lib/headless.js'
+import { bridgeStatus, bridgeOpen, bridgeNavigate, bridgeRead, bridgeEval, bridgeClick, bridgeClose } from './lib/bridge.js'
 import {
   click, doubleClick, rightClick, typeText, key, scroll, drag, wait, listApps, launchApp,
 } from './lib/actions.js'
@@ -474,7 +475,64 @@ export function apply(ctx, config) {
     execute: wrap('headless_close', async () => headlessClose()),
   }))
 
-  ctx.logger?.info('dsh-computer-use: 17 个工具已注册（12 基础工具 + stealth_navigate / stealth_type / stealth_click / stealth_read / stealth_close）')
+  ctx.tools.register(defineTool({
+    name: 'headless_login',
+    description: '一次性登录：用与无窗口浏览器相同的独立 profile 开一个可见 Edge 窗口，你在里面手动登录网站（如洛谷）。登录态保存后所有 headless_* 工具都可免登录访问。登录完调用 headless_login_done。',
+    parameters: { url: { type: 'string', description: '可选：登录页 URL，默认洛谷登录页。' } },
+    output: OUT(),
+    execute: wrap('headless_login', async (args) => headlessLogin(args.url)),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'headless_login_done',
+    description: '登录完成后调用：关闭一次性登录窗口，登录态已保存，之后 headless 工具全部免登录。',
+    parameters: {},
+    output: OUT(),
+    execute: wrap('headless_login_done', async () => headlessLoginDone()),
+  }))
+  // ---- 浏览器扩展桥接工具（opencode 风格：后台标签页、复用你的登录态、不抢焦点）----
+  ctx.tools.register(defineTool({
+    name: 'bridge_status',
+    description: '检查浏览器扩展桥接状态（relay 和扩展是否已连接）。',
+    parameters: {}, output: OUT(),
+    execute: wrap('bridge_status', async () => bridgeStatus()),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'bridge_open',
+    description: '在你自己的浏览器里打开【后台标签页】（复用你的登录态，不抢焦点、不会出现在顶层、不显示操作过程）。需先在日常 Edge/Chrome 安装 DSH Browser Bridge 扩展。',
+    parameters: { url: { type: 'string', required: true, description: '目标 URL。' } }, output: OUT(),
+    execute: wrap('bridge_open', async (args) => bridgeOpen(args.url)),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'bridge_navigate',
+    description: '在当前后台标签页导航到 URL。',
+    parameters: { url: { type: 'string', required: true } }, output: OUT(),
+    execute: wrap('bridge_navigate', async (args) => bridgeNavigate(args.url)),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'bridge_read',
+    description: '读取当前后台标签页的文本内容（可传 CSS 选择器只读某元素）。',
+    parameters: { selector: { type: 'string' } }, output: OUT(),
+    execute: wrap('bridge_read', async (args) => bridgeRead(args.selector)),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'bridge_eval',
+    description: '在当前后台标签页执行 JavaScript（登录填表、点击、提取内容）。',
+    parameters: { expression: { type: 'string', required: true } }, output: OUT(),
+    execute: wrap('bridge_eval', async (args) => bridgeEval(args.expression)),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'bridge_click',
+    description: '点击当前后台标签页的元素（CSS 选择器）。',
+    parameters: { selector: { type: 'string', required: true } }, output: OUT(),
+    execute: wrap('bridge_click', async (args) => bridgeClick(args.selector)),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'bridge_close',
+    description: '关闭当前后台标签页。',
+    parameters: {}, output: OUT(),
+    execute: wrap('bridge_close', async () => bridgeClose()),
+  }))
+  ctx.logger?.info('dsh-computer-use: 19 tools registered (12 base + 5 stealth + 4 headless incl login)')
 }
 
 export default { name, inject, Config, apply }

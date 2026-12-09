@@ -1,0 +1,134 @@
+// DSH Browser Bridge — background service worker.
+// Connects to the local relay via WebSocket, and executes CDP commands via chrome.debugger.
+// Design mirrors opencode's Browse extension: agent never steals focus; uses background tabs.
+
+const RELAY_PORT = 19988;
+const RELAY_URL = `ws://127.0.0.1:${RELAY_PORT}/extension`;
+let socket = null;
+let reconnectTimer = null;
+const attached = new Set(); // tabIds we are debugging
+
+function log(...args) { console.log('[dsh-bridge]', ...args); }
+
+// ---- CDP via chrome.debugger ----
+function cdp(tabId, method, params = {}) {
+  return new Promise((resolve, reject) => {
+    if (!attached.has(tabId)) {
+      chrome.debugger.attach({ tabId }, '1.3', () => {
+        if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
+        attached.add(tabId);
+        chrome.debugger.sendCommand({ tabId }, method, params, (result) => {
+          if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
+          resolve(result);
+        });
+      });
+      return;
+    }
+    chrome.debugger.sendCommand({ tabId }, method, params, (result) => {
+      if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
+      resolve(result);
+    });
+  });
+}
+
+async function createBackgroundTab(url) {
+  // Create tab WITHOUT activating it (opencode style: background tab).
+  const tab = await new Promise((resolve, reject) => {
+    chrome.tabs.create({ url, active: false }, (t) => {
+      if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
+      resolve(t);
+    });
+  });
+  return tab;
+}
+
+async function closeTab(tabId) {
+  if (attached.has(tabId)) {
+    await new Promise((r) => chrome.debugger.detach({ tabId }, r));
+    attached.delete(tabId);
+  }
+  await new Promise((r) => chrome.tabs.remove(tabId, r));
+}
+
+async function evaluate(tabId, expression) {
+  const r = await cdp(tabId, 'Runtime.evaluate', {
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+  });
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.text || 'JS exception');
+  return r.result?.value;
+}
+
+async function navigate(tabId, url) {
+  await cdp(tabId, 'Page.enable');
+  await cdp(tabId, 'Page.navigate', { url });
+  await new Promise((r) => setTimeout(r, 1500));
+  return evaluate(tabId, 'document.title + "\\n" + location.href');
+}
+
+async function readText(tabId, selector) {
+  const expr = selector
+    ? `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return e?e.innerText:"(未找到)"})()`
+    : `document.title + "\\n" + (document.body?.innerText||"").slice(0,12000)`;
+  return evaluate(tabId, expr);
+}
+
+// ---- relay protocol ----
+function send(msg) {
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
+}
+
+async function handleRequest(msg) {
+  const { id, method, params = {} } = msg;
+  try {
+    let result;
+    switch (method) {
+      case 'ping': result = { ok: true, pong: true }; break;
+      case 'open_tab': {
+        const tab = await createBackgroundTab(params.url);
+        result = { ok: true, tabId: tab.id, url: params.url };
+        break;
+      }
+      case 'navigate': result = { ok: true, value: await navigate(params.tabId, params.url) }; break;
+      case 'read': result = { ok: true, value: await readText(params.tabId, params.selector) }; break;
+      case 'eval': result = { ok: true, value: await evaluate(params.tabId, params.expression) }; break;
+      case 'click': {
+        const expr = `(()=>{const e=document.querySelector(${JSON.stringify(params.selector)});if(!e)return false;e.click();return true})()`;
+        result = { ok: true, value: await evaluate(params.tabId, expr) };
+        break;
+      }
+      case 'close_tab': await closeTab(params.tabId); result = { ok: true }; break;
+      case 'list_tabs': {
+        const tabs = await new Promise((r) => chrome.tabs.query({}, r));
+        result = { ok: true, tabs: tabs.map((t) => ({ id: t.id, title: t.title, url: t.url, active: t.active })) };
+        break;
+      }
+      default: result = { ok: false, error: 'unknown_method: ' + method };
+    }
+    send({ id, ...result });
+  } catch (e) {
+    send({ id, ok: false, error: String(e?.message || e) });
+  }
+}
+
+function connect() {
+  socket = new WebSocket(RELAY_URL);
+  socket.onopen = () => { log('connected to relay'); send({ hello: 'dsh-bridge', version: 1 }); };
+  socket.onmessage = (e) => {
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+    if (msg.method) handleRequest(msg);
+  };
+  socket.onclose = () => {
+    log('relay disconnected, retry in 2s');
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(connect, 2000);
+  };
+  socket.onerror = () => { try { socket.close(); } catch {} };
+}
+connect();
+
+chrome.debugger.onDetach.addListener((source) => {
+  attached.delete(source.tabId);
+});
