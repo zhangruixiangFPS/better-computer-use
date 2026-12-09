@@ -113,21 +113,35 @@ async function handleRequest(msg) {
 }
 
 function connect() {
-  socket = new WebSocket(RELAY_URL);
-  socket.onopen = () => { log('connected to relay'); send({ hello: 'dsh-bridge', version: 1 }); };
-  socket.onmessage = (e) => {
-    let msg;
-    try { msg = JSON.parse(e.data); } catch { return; }
-    if (msg.method) handleRequest(msg);
-  };
-  socket.onclose = () => {
-    log('relay disconnected, retry in 2s');
+  try {
+    socket = new WebSocket(RELAY_URL);
+    socket.onopen = () => { log('connected to relay'); send({ hello: 'dsh-bridge', version: 1 }); };
+    socket.onmessage = (e) => {
+      let msg;
+      try { msg = JSON.parse(e.data); } catch { return; }
+      if (msg.method) handleRequest(msg);
+    };
+    socket.onclose = () => {
+      log('relay disconnected, retry in 2s');
+      clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(connect, 2000);
+    };
+    socket.onerror = () => { try { socket.close(); } catch {} };
+  } catch (e) {
+    log('connect error', String(e));
     clearTimeout(reconnectTimer);
     reconnectTimer = setTimeout(connect, 2000);
-  };
-  socket.onerror = () => { try { socket.close(); } catch {} };
+  }
 }
 connect();
+
+// MV3 service workers are killed after ~30s idle, which drops WebSockets.
+// A 20s alarm keeps the worker (and thus the WS connection) alive.
+chrome.alarms.create('keepalive', { periodInMinutes: 20/60 });
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name !== 'keepalive') return;
+  if (!socket || socket.readyState !== WebSocket.OPEN) connect();
+});
 
 chrome.debugger.onDetach.addListener((source) => {
   attached.delete(source.tabId);
