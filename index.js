@@ -31,7 +31,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 
 import { screenObserve, screenZoom } from './lib/observe.js'
 import { stealthNavigate, stealthType, stealthClick, stealthRead, stealthClose } from './lib/stealth.js'
-import { useredgeOpen, useredgeRead, useredgeClose } from './lib/useredge.js'
+import { useredgeOpen, useredgeRead, useredgeClose, useredgeRestore } from './lib/useredge.js'
 import {
   click, doubleClick, rightClick, typeText, key, scroll, drag, wait, listApps, launchApp,
 } from './lib/actions.js'
@@ -433,6 +433,14 @@ export function apply(ctx, config) {
     parameters: {},
     output: OUT(),
     execute: wrap('useredge_close', async () => useredgeClose()),
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'useredge_restore',
+    description: '恢复被最小化的 Edge 窗口（useredge_open 会自动最小化窗口；看完后可调本工具恢复）。',
+    parameters: {},
+    output: OUT(),
+    execute: wrap('useredge_restore', async () => useredgeRestore()),
   }))
 
   ctx.logger?.info('dsh-computer-use: 17 个工具已注册（12 基础工具 + stealth_navigate / stealth_type / stealth_click / stealth_read / stealth_close）')
