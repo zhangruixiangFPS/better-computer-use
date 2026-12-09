@@ -70,7 +70,7 @@ async function navigate(tabId, url) {
 async function readText(tabId, selector) {
   const expr = selector
     ? `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return e?e.innerText:"(未找到)"})()`
-    : `document.title + "\\n" + (document.body?.innerText||"").slice(0,12000)`;
+    : `document.title + "\\n" + (document.body?.innerText||"").slice(0,4000)`;
   return evaluate(tabId, expr);
 }
 
