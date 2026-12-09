@@ -377,7 +377,7 @@ export function apply(ctx, config) {
   // ---- 隐形浏览器工具（独立 Edge，Z 序底层，不抢焦点，CDP 通道）----
   ctx.tools.register(defineTool({
     name: 'stealth_navigate',
-    description: '隐形打开网页：在独立的 Edge 实例中打开 URL（隔离实例，窗口在底层不抢焦点，不触碰你自己的浏览器标签页，全程不显示操作过程）。',
+    description: '隐形打开网页：在独立的 Edge 实例中打开 URL（隔离实例，窗口最小化不抢焦点，不触碰你自己的浏览器标签页，全程不显示操作过程）。隔离实例没有你的登录态，需要登录的网站首次须在隔离实例内登录。',
     parameters: { url: { type: 'string', required: true, description: '目标 URL（http/https）。' } },
     output: OUT(),
     execute: wrap('stealth_navigate', async (args) => stealthNavigate(args.url)),
