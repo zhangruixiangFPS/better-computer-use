@@ -56,6 +56,8 @@ export const Config = z.object({
   visionProvider: z.string().default('deepseek-official'),
   /** Mode D 观察者模型（需声明 image 输入）。 */
   visionModel: z.string().default('deepseek-v4-flash-vision-exp'),
+  /** 仅后台操作：默认 true，任何动作都不抢占前台焦点；需要前置时逐次传 foreground:true。 */
+  backgroundOnly: z.boolean().default(true),
 })
 
 /** 统一输出 schema：ok + result 文本。 */
@@ -108,6 +110,13 @@ export function renderWithImage(_args, value) {
 }
 
 /** 统一的坐标/编号参数块（坐标 = 窗口本地截图像素）。 */
+const FOREGROUND_PARAM = {
+  foreground: {
+    type: 'boolean',
+    description: '可选：仅本次操作允许短暂前置窗口（默认 false 全程后台不抢焦点）。仅在驱动报告后台不可达时需要。',
+  },
+}
+
 const TARGET_PARAMS = {
   element: {
     type: 'integer',
@@ -132,6 +141,7 @@ export function apply(ctx, config) {
     nativeImage: config.nativeImage || 'auto',
     visionProvider: config.visionProvider || 'deepseek-official',
     visionModel: config.visionModel || 'deepseek-v4-flash-vision-exp',
+    backgroundOnly: config.backgroundOnly !== false,
   }
 
   // 初始化虚拟光标：声明统一会话 + 应用主题（异步，不阻塞插件加载）
@@ -227,25 +237,25 @@ export function apply(ctx, config) {
   ctx.tools.register(defineTool({
     name: 'computer_click',
     description: '点击：传入 screen_observe 输出的元素编号（element），或窗口截图像素坐标（x,y）。点击的是 cua-driver 的虚拟光标，不抢真实鼠标。',
-    parameters: { ...TARGET_PARAMS, count: { type: 'integer', description: '可选：点击次数，默认 1。' } },
+    parameters: { ...TARGET_PARAMS, ...FOREGROUND_PARAM, count: { type: 'integer', description: '可选：点击次数，默认 1。' } },
     output: OUT(),
-    execute: wrap('computer_click', (args, cfg2) => click(args, cfg2)),
+    execute: wrap('computer_click', (args, cfg2, exec) => click(args, cfg2, { foreground: args.foreground === true, backgroundOnly: cfg2.backgroundOnly, agent: exec?.agent, signal: exec?.signal })),
   }))
 
   ctx.tools.register(defineTool({
     name: 'computer_double_click',
     description: '双击：element 编号 或 x/y 坐标。',
-    parameters: TARGET_PARAMS,
+    parameters: { ...TARGET_PARAMS, ...FOREGROUND_PARAM },
     output: OUT(),
-    execute: wrap('computer_double_click', (args, cfg2) => doubleClick(args, cfg2)),
+    execute: wrap('computer_double_click', (args, cfg2, exec) => doubleClick(args, cfg2, { foreground: args.foreground === true, backgroundOnly: cfg2.backgroundOnly, agent: exec?.agent, signal: exec?.signal })),
   }))
 
   ctx.tools.register(defineTool({
     name: 'computer_right_click',
     description: '右键点击：element 编号 或 x/y 坐标。',
-    parameters: TARGET_PARAMS,
+    parameters: { ...TARGET_PARAMS, ...FOREGROUND_PARAM },
     output: OUT(),
-    execute: wrap('computer_right_click', (args, cfg2) => rightClick(args, cfg2)),
+    execute: wrap('computer_right_click', (args, cfg2, exec) => rightClick(args, cfg2, { foreground: args.foreground === true, backgroundOnly: cfg2.backgroundOnly, agent: exec?.agent, signal: exec?.signal })),
   }))
 
   ctx.tools.register(defineTool({
@@ -254,12 +264,15 @@ export function apply(ctx, config) {
     parameters: {
       text: { type: 'string', required: true, description: '要输入的文本。' },
       element: TARGET_PARAMS.element,
+      ...FOREGROUND_PARAM,
     },
     output: OUT(),
     execute: wrap('computer_type', (args, cfg2, exec) => typeText(args, cfg2, {
       approval: ctx.approval,
       agent: exec?.agent,
       signal: exec?.signal,
+      foreground: args.foreground === true,
+      backgroundOnly: cfg2.backgroundOnly,
     })),
   }))
 
@@ -268,12 +281,15 @@ export function apply(ctx, config) {
     description: '按键 / 快捷键：如 return、tab、escape、cmd+c、shift+tab。若驱动拒绝后台投递，前台重试会先请求本次用户批准并可能切换窗口焦点。',
     parameters: {
       key: { type: 'string', required: true, description: '按键名或组合（示例: return / cmd+c / shift+tab / cmd+shift+p）。' },
+      ...FOREGROUND_PARAM,
     },
     output: OUT(),
     execute: wrap('computer_key', (args, cfg2, exec) => key(args, cfg2, {
       approval: ctx.approval,
       agent: exec?.agent,
       signal: exec?.signal,
+      foreground: args.foreground === true,
+      backgroundOnly: cfg2.backgroundOnly,
     })),
   }))
 
@@ -284,9 +300,10 @@ export function apply(ctx, config) {
       direction: { type: 'string', enum: ['up', 'down', 'left', 'right'], description: '滚动方向，默认 down。' },
       amount: { type: 'integer', description: '可选：滚动格数，默认 3。' },
       element: TARGET_PARAMS.element,
+      ...FOREGROUND_PARAM,
     },
     output: OUT(),
-    execute: wrap('computer_scroll', (args, cfg2) => scroll(args, cfg2)),
+    execute: wrap('computer_scroll', (args, cfg2, exec) => scroll(args, cfg2, { foreground: args.foreground === true, backgroundOnly: cfg2.backgroundOnly, agent: exec?.agent, signal: exec?.signal })),
   }))
 
   ctx.tools.register(defineTool({
@@ -298,9 +315,10 @@ export function apply(ctx, config) {
       to_x: { type: 'integer', required: true, description: '终点 x。' },
       to_y: { type: 'integer', required: true, description: '终点 y。' },
       duration_ms: { type: 'integer', description: '可选：拖拽耗时毫秒，默认 500。' },
+      ...FOREGROUND_PARAM,
     },
     output: OUT(),
-    execute: wrap('computer_drag', (args, cfg2) => drag(args, cfg2)),
+    execute: wrap('computer_drag', (args, cfg2, exec) => drag(args, cfg2, { foreground: args.foreground === true, backgroundOnly: cfg2.backgroundOnly, agent: exec?.agent, signal: exec?.signal })),
   }))
 
   ctx.tools.register(defineTool({
