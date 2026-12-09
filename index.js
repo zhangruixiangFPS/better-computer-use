@@ -422,7 +422,7 @@ export function apply(ctx, config) {
   }))
   ctx.tools.register(defineTool({
     name: 'useredge_read',
-    description: '后台读取你 Edge 当前活动标签页的界面内容（UIA 树，不激活窗口、不显示操作过程）。',
+    description: '后台读取 useredge_open 打开的独立窗口内容（UIA 树，最小化状态下正常，不显示操作过程）。',
     parameters: { query: { type: 'string', description: '可选：只返回包含该关键词的行。' } },
     output: OUT(),
     execute: wrap('useredge_read', async (args) => useredgeRead(args.query)),
@@ -437,7 +437,7 @@ export function apply(ctx, config) {
 
   ctx.tools.register(defineTool({
     name: 'useredge_restore',
-    description: '恢复被最小化的 Edge 窗口（useredge_open 会自动最小化窗口；看完后可调本工具恢复）。',
+    description: '只恢复 useredge_open 打开的独立窗口（其他 Edge 窗口不受影响）。',
     parameters: {},
     output: OUT(),
     execute: wrap('useredge_restore', async () => useredgeRestore()),
