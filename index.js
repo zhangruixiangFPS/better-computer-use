@@ -31,6 +31,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 
 import { screenObserve, screenZoom } from './lib/observe.js'
 import { stealthNavigate, stealthType, stealthClick, stealthRead, stealthClose } from './lib/stealth.js'
+import { useredgeOpen, useredgeRead, useredgeClose } from './lib/useredge.js'
 import {
   click, doubleClick, rightClick, typeText, key, scroll, drag, wait, listApps, launchApp,
 } from './lib/actions.js'
@@ -409,6 +410,29 @@ export function apply(ctx, config) {
     parameters: {},
     output: OUT(),
     execute: wrap('stealth_close', async () => stealthClose()),
+  }))
+
+  // ---- 用户 Edge 工具（复用登录态，新标签页，最小干扰）----
+  ctx.tools.register(defineTool({
+    name: 'useredge_open',
+    description: '用你自己的 Edge 打开网页（新标签页，复用你的登录态，不改动现有标签页，窗口不抢焦点）。需要登录的网站用这个。',
+    parameters: { url: { type: 'string', required: true, description: '目标 URL（http/https）。' } },
+    output: OUT(),
+    execute: wrap('useredge_open', async (args) => useredgeOpen(args.url)),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'useredge_read',
+    description: '后台读取你 Edge 当前活动标签页的界面内容（UIA 树，不激活窗口、不显示操作过程）。',
+    parameters: { query: { type: 'string', description: '可选：只返回包含该关键词的行。' } },
+    output: OUT(),
+    execute: wrap('useredge_read', async (args) => useredgeRead(args.query)),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'useredge_close',
+    description: '清除 useredge_open 的记录（不自动关闭标签页，避免误关你正在看的页面）。',
+    parameters: {},
+    output: OUT(),
+    execute: wrap('useredge_close', async () => useredgeClose()),
   }))
 
   ctx.logger?.info('dsh-computer-use: 17 个工具已注册（12 基础工具 + stealth_navigate / stealth_type / stealth_click / stealth_read / stealth_close）')
