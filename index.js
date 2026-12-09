@@ -30,6 +30,7 @@ import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
 import { screenObserve, screenZoom } from './lib/observe.js'
+import { stealthNavigate, stealthType, stealthClick, stealthRead, stealthClose } from './lib/stealth.js'
 import {
   click, doubleClick, rightClick, typeText, key, scroll, drag, wait, listApps, launchApp,
 } from './lib/actions.js'
@@ -373,7 +374,44 @@ export function apply(ctx, config) {
     execute: wrap('app_launch', (args) => launchApp(args)),
   }))
 
-  ctx.logger?.info('dsh-computer-use: 12 个工具已注册（screen_observe / screen_zoom / computer_click / double / right / type / key / scroll / drag / wait / app_list / app_launch）')
+  // ---- 隐形浏览器工具（独立 Edge，Z 序底层，不抢焦点，CDP 通道）----
+  ctx.tools.register(defineTool({
+    name: 'stealth_navigate',
+    description: '隐形打开网页：在独立的 Edge 实例中打开 URL（隔离实例，窗口在底层不抢焦点，不触碰你自己的浏览器标签页，全程不显示操作过程）。',
+    parameters: { url: { type: 'string', required: true, description: '目标 URL（http/https）。' } },
+    output: OUT(),
+    execute: wrap('stealth_navigate', async (args) => stealthNavigate(args.url)),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'stealth_type',
+    description: '隐形输入：在隔离 Edge 页面输入框中注入文本（不显示、不抢焦点）。URL 直接导航。',
+    parameters: { text: { type: 'string', required: true }, query: { type: 'string', description: '可选：目标输入框语义关键词。' } },
+    output: OUT(),
+    execute: wrap('stealth_type', async (args) => stealthType(args.text, args.query)),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'stealth_click',
+    description: '隐形点击：在隔离 Edge 页面点击元素（不显示、不抢焦点、无光标移动）。',
+    parameters: { query: { type: 'string', description: '可选：目标元素语义关键词。' } },
+    output: OUT(),
+    execute: wrap('stealth_click', async (args) => stealthClick(args.query)),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'stealth_read',
+    description: '隐形读取：读取隔离 Edge 页面的语义内容（不显示、不抢焦点）。',
+    parameters: { query: { type: 'string', description: '可选：只返回匹配内容。' } },
+    output: OUT(),
+    execute: wrap('stealth_read', async (args) => stealthRead(args.query)),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'stealth_close',
+    description: '关闭隐形浏览器：结束隔离 Edge 会话。',
+    parameters: {},
+    output: OUT(),
+    execute: wrap('stealth_close', async () => stealthClose()),
+  }))
+
+  ctx.logger?.info('dsh-computer-use: 17 个工具已注册（12 基础工具 + stealth_navigate / stealth_type / stealth_click / stealth_read / stealth_close）')
 }
 
 export default { name, inject, Config, apply }
