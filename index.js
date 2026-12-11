@@ -381,7 +381,7 @@ export function apply(ctx, config) {
   ctx.tools.register(defineTool({
     name: 'stealth_navigate',
     description: '隔离 Edge 无痕打开 URL（窗口最小化，不抢焦点；无登录态）。',
-    parameters: { url: { type: 'string', required: true, description: '目标 URL（http/https）。' } },
+    parameters: { url: { type: 'string', required: true, description: '目标 URL（http/https）。' }, browser: { type: 'string', description: '可选：edge 或 chrome；不传用默认浏览器。' } },
     output: OUT(),
     execute: wrap('stealth_navigate', async (args) => stealthNavigate(args.url)),
   }))
@@ -491,6 +491,18 @@ export function apply(ctx, config) {
   }))
   // ---- 浏览器扩展桥接工具（opencode 风格：后台标签页、复用你的登录态、不抢焦点）----
   ctx.tools.register(defineTool({
+    name: 'bridge_browsers',
+    description: '列出当前已连接的浏览器（edge/chrome）和默认浏览器。',
+    parameters: {}, output: OUT(),
+    execute: wrap('bridge_browsers', async () => bridgeBrowsers()),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'bridge_set_default',
+    description: '设置默认浏览器（edge 或 chrome）。之后所有 bridge 工具默认使用它。',
+    parameters: { browser: { type: 'string', required: true, enum: ['edge','chrome'], description: '默认浏览器。' } }, output: OUT(),
+    execute: wrap('bridge_set_default', async (a) => bridgeSetDefault(a.browser)),
+  }))
+  ctx.tools.register(defineTool({
     name: 'bridge_status',
     description: '检查浏览器扩展是否连接。',
     parameters: {}, output: OUT(),
@@ -505,7 +517,7 @@ export function apply(ctx, config) {
   ctx.tools.register(defineTool({
     name: 'bridge_navigate',
     description: '后台标签页导航到 URL。',
-    parameters: { url: { type: 'string', required: true } }, output: OUT(),
+    parameters: { url: { type: 'string', required: true }, browser: { type: 'string', description: '可选：edge 或 chrome。' } }, output: OUT(),
     execute: wrap('bridge_navigate', async (args) => bridgeNavigate(args.url)),
   }))
   ctx.tools.register(defineTool({
@@ -517,20 +529,20 @@ export function apply(ctx, config) {
   ctx.tools.register(defineTool({
     name: 'bridge_eval',
     description: '后台标签页执行 JS 并返回结果。',
-    parameters: { expression: { type: 'string', required: true } }, output: OUT(),
+    parameters: { expression: { type: 'string', required: true }, browser: { type: 'string', description: '可选：edge 或 chrome。' } }, output: OUT(),
     execute: wrap('bridge_eval', async (args) => bridgeEval(args.expression)),
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_click',
     description: '点击后台标签页元素（CSS 选择器）。',
-    parameters: { selector: { type: 'string', required: true } }, output: OUT(),
+    parameters: { selector: { type: 'string', required: true }, browser: { type: 'string', description: '可选：edge 或 chrome。' } }, output: OUT(),
     execute: wrap('bridge_click', async (args) => bridgeClick(args.selector)),
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_close',
     description: '关闭当前后台标签页。',
     parameters: {}, output: OUT(),
-    execute: wrap('bridge_close', async () => bridgeClose()),
+    execute: wrap('bridge_close', async (a) => bridgeClose(a.browser)),
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_upload',
@@ -538,6 +550,7 @@ export function apply(ctx, config) {
     parameters: {
       selector: { type: 'string', description: '可选：文件输入框 CSS 选择器；不传则自动查找页面第一个文件输入框。' },
       files: { type: 'array', items: { type: 'string' }, required: true, description: '本地文件绝对路径数组。' },
+      browser: { type: 'string', description: '可选：edge 或 chrome。' },
     },
     output: OUT(),
     execute: wrap('bridge_upload', async (args) => bridgeUpload(args.selector, args.files)),
@@ -549,10 +562,11 @@ export function apply(ctx, config) {
     parameters: {
       format: { type: 'string', enum: ['jpeg', 'png'], description: '可选：默认 jpeg。' },
       quality: { type: 'integer', description: '可选：jpeg 质量 1-100，默认 70。' },
+      browser: { type: 'string', description: '可选：edge 或 chrome。' },
     },
     output: { ...OUT({ ...IMAGE_FIELD }), render: renderWithImage },
     execute: wrap('bridge_screenshot', async (args) => {
-      const shot = await bridgeScreenshot(args.format, args.quality)
+      const shot = await bridgeScreenshot(args.format, args.quality, args.browser)
       if (!shot.ok) return { ok: false, result: shot.result }
       const attachments = ctx.get?.('attachments')
       if (!attachments) return { ok: false, result: '当前环境未挂载 attachments，无法返回图片。' }

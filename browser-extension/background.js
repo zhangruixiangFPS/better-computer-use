@@ -4,6 +4,9 @@
 
 const RELAY_PORT = 19988;
 const RELAY_URL = `ws://127.0.0.1:${RELAY_PORT}/extension`;
+// Identify this browser by UA (Edge has Edg/ token, Chrome has Chrome/ only).
+const BROWSER_NAME = /Edg\//i.test(navigator.userAgent) ? 'edge'
+  : /Chrome\//i.test(navigator.userAgent) ? 'chrome' : 'default';
 let socket = null;
 let reconnectTimer = null;
 const attached = new Set(); // tabIds we are debugging
@@ -177,7 +180,7 @@ async function handleRequest(msg) {
 function connect() {
   try {
     socket = new WebSocket(RELAY_URL);
-    socket.onopen = () => { log('connected to relay'); send({ hello: 'dsh-bridge', version: 1 }); };
+    socket.onopen = () => { log('connected to relay as', BROWSER_NAME); send({ hello: 'dsh-bridge', version: 2, browser: BROWSER_NAME }); };
     socket.onmessage = (e) => {
       let msg;
       try { msg = JSON.parse(e.data); } catch { return; }
