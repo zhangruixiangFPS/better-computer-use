@@ -133,13 +133,31 @@ async function handleRequest(msg) {
         break;
       }
       case 'screenshot': {
-        // Capture the tab via CDP — no window focus, no visible cursor.
-        const r = await cdp(params.tabId, 'Page.captureScreenshot', {
-          format: params.format || 'jpeg',
-          quality: params.quality || 70,
-          fromSurface: true,
-        });
-        result = { ok: true, data: r.data, mime: (params.format||'jpeg') === 'png' ? 'image/png' : 'image/jpeg' };
+        // CDP Page.captureScreenshot needs a rendered surface; background tabs have none.
+        // Use chrome.tabs.captureVisibleTab: temporarily select the tab, capture, then restore
+        // the previously active tab. The browser WINDOW itself is never activated/focused,
+        // so the user does not see anything.
+        const fmt = params.format || 'jpeg';
+        const quality = params.quality || 70;
+        const tab = await new Promise((r) => chrome.tabs.get(params.tabId, r));
+        const prev = await new Promise((r) => chrome.tabs.query({ active: true, currentWindow: true }, (t) => r(t[0])));
+        await new Promise((r) => chrome.tabs.update(params.tabId, { active: true }, r));
+        await new Promise((r) => setTimeout(r, 600));
+        let dataUrl;
+        try {
+          dataUrl = await new Promise((resolve, reject) => {
+            chrome.tabs.captureVisibleTab(tab.windowId, { format: fmt === 'png' ? 'png' : 'jpeg', quality: fmt === 'png' ? undefined : quality }, (u) => {
+              if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
+              resolve(u);
+            });
+          });
+        } finally {
+          // Restore the previously active tab (best effort).
+          if (prev && prev.id !== params.tabId) {
+            await new Promise((r) => chrome.tabs.update(prev.id, { active: true }, r));
+          }
+        }
+        result = { ok: true, data: String(dataUrl).split(',')[1] || '', mime: fmt === 'png' ? 'image/png' : 'image/jpeg' };
         break;
       }
       case 'close_tab': await closeTab(params.tabId); result = { ok: true }; break;
