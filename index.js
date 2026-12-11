@@ -534,9 +534,9 @@ export function apply(ctx, config) {
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_upload',
-    description: '给后台标签页文件上传框设置本地文件（不弹系统窗口）。',
+    description: '上传文件到后台标签页：直接给页面文件输入框设置本地文件，不弹系统窗口、不抢焦点。遇到文件上传时【不要点上传按钮】，直接用本工具传文件路径即可；不传 selector 时自动查找页面的文件输入框。',
     parameters: {
-      selector: { type: 'string', description: '可选：文件输入框 CSS 选择器，默认 input[type=file]。' },
+      selector: { type: 'string', description: '可选：文件输入框 CSS 选择器；不传则自动查找页面第一个文件输入框。' },
       files: { type: 'array', items: { type: 'string' }, required: true, description: '本地文件绝对路径数组。' },
     },
     output: OUT(),

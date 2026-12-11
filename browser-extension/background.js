@@ -94,21 +94,52 @@ async function handleRequest(msg) {
       case 'read': result = { ok: true, value: await readText(params.tabId, params.selector) }; break;
       case 'eval': result = { ok: true, value: await evaluate(params.tabId, params.expression) }; break;
       case 'click': {
-        const expr = `(()=>{const e=document.querySelector(${JSON.stringify(params.selector)});if(!e)return false;e.click();return true})()`;
-        result = { ok: true, value: await evaluate(params.tabId, expr) };
+        // Guard: never click a file input or upload trigger — that would open the OS file dialog.
+        const expr = `(()=>{
+          const sel = ${JSON.stringify(params.selector)};
+          const e = document.querySelector(sel);
+          if (!e) return { clicked:false, error:'未找到元素: '+sel };
+          const isFile = e.tagName === 'INPUT' && e.type === 'file';
+          const aria = (e.getAttribute('aria-label')||'') + ' ' + (e.textContent||'') + ' ' + (e.title||'');
+          const looksUpload = /上传|选择文件|upload|choose file|browse/i.test(aria);
+          if (isFile || (e.tagName === 'BUTTON' && looksUpload))
+            return { clicked:false, error:'FILE_UPLOAD_BLOCKED: 这是文件上传控件，点击会弹出系统窗口。请改用 bridge_upload(selector, files) 直接设置文件。' };
+          e.click();
+          return { clicked:true };
+        })()`;
+        const r = await evaluate(params.tabId, expr);
+        if (r && r.clicked === false) result = { ok: false, error: r.error };
+        else result = { ok: true, value: '已点击' };
         break;
       }
       case 'upload': {
         // Set files on a file input WITHOUT opening the OS file dialog.
         // Uses CDP DOM.setFileInputFiles (works in background, no focus steal).
         const tabId = params.tabId;
-        const selector = params.selector || 'input[type=file]';
         await cdp(tabId, 'DOM.enable');
         const { root } = await cdp(tabId, 'DOM.getDocument');
-        const { nodeId } = await cdp(tabId, 'DOM.querySelector', { nodeId: root.nodeId, selector });
-        if (!nodeId) throw new Error('未找到文件输入框: ' + selector);
+        let nodeId = 0;
+        if (params.selector) {
+          nodeId = (await cdp(tabId, 'DOM.querySelector', { nodeId: root.nodeId, selector: params.selector })).nodeId;
+        } else {
+          // Auto-find any file input (including hidden ones) via JS query + CDP.
+          const idx = await evaluate(tabId, `(()=>{const els=[...document.querySelectorAll('input[type=file]')];if(!els.length)return -1;els.forEach((e,i)=>e.setAttribute('data-dsh-upload-'+i,'1'));return 0})()`);
+          if (idx === -1) throw new Error('页面上没有找到文件上传框（input[type=file]）');
+          nodeId = (await cdp(tabId, 'DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file]' })).nodeId;
+        }
+        if (!nodeId) throw new Error('未找到文件输入框' + (params.selector ? ': ' + params.selector : ''));
         await cdp(tabId, 'DOM.setFileInputFiles', { files: params.files, nodeId });
         result = { ok: true, value: '已设置 ' + params.files.length + ' 个文件（未打开系统窗口）' };
+        break;
+      }
+      case 'screenshot': {
+        // Capture the tab via CDP — no window focus, no visible cursor.
+        const r = await cdp(params.tabId, 'Page.captureScreenshot', {
+          format: params.format || 'jpeg',
+          quality: params.quality || 70,
+          fromSurface: true,
+        });
+        result = { ok: true, data: r.data, mime: (params.format||'jpeg') === 'png' ? 'image/png' : 'image/jpeg' };
         break;
       }
       case 'close_tab': await closeTab(params.tabId); result = { ok: true }; break;
