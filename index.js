@@ -578,6 +578,37 @@ export function apply(ctx, config) {
       } }
     }),
   }))
+  // ---- 全局窗口工具 ----
+  ctx.tools.register(defineTool({
+    name: 'global_windows',
+    description: '列出当前所有可见窗口（应用名、pid、窗口 id、标题），用于 global_screenshot 选择目标。',
+    parameters: {}, output: OUT(),
+    execute: wrap('global_windows', async () => globalWindows()),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'global_screenshot',
+    description: '截取任意窗口的截图（不激活窗口、不抢焦点），以图片返回模型直接看。可传 pid+windowId，或 title 关键词，或 windowIndex；默认截最前面的窗口。',
+    parameters: {
+      pid: { type: 'integer', description: '可选：目标窗口所属进程 pid。' },
+      windowId: { type: 'integer', description: '可选：目标窗口 id。' },
+      title: { type: 'string', description: '可选：按窗口标题/应用名关键词查找。' },
+      windowIndex: { type: 'integer', description: '可选：global_windows 列表中的序号，默认 0（最前窗口）。' },
+      maxDimension: { type: 'integer', description: '可选：截图长边像素上限，默认 1280。' },
+    },
+    output: { ...OUT({ ...IMAGE_FIELD }), render: renderWithImage },
+    execute: wrap('global_screenshot', async (args) => {
+      const shot = await globalScreenshot(args)
+      if (!shot.ok) return { ok: false, result: shot.result }
+      const attachments = ctx.get?.('attachments')
+      if (!attachments) return { ok: false, result: '当前环境未挂载 attachments，无法返回图片。' }
+      const data = Buffer.from(shot.data, 'base64')
+      const ref = await attachments.saveImage({ data, mediaType: shot.mime, name: 'window-shot.' + (shot.mime === 'image/png' ? 'png' : 'jpg') })
+      return { ok: true, result: '已截图窗口：' + String(shot.windowTitle || '').slice(0, 80), image: {
+        attachmentId: ref.attachmentId, mediaType: ref.mediaType, bytes: ref.bytes,
+        width: ref.width ?? shot.width, height: ref.height ?? shot.height, name: ref.name,
+      } }
+    }),
+  }))
   ctx.logger?.info('dsh-computer-use: 19 tools registered (12 base + 5 stealth + 4 headless incl login)')
 }
 

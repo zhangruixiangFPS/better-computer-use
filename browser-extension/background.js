@@ -147,20 +147,34 @@ async function handleRequest(msg) {
         await new Promise((r) => chrome.tabs.update(params.tabId, { active: true }, r));
         await new Promise((r) => setTimeout(r, 600));
         let dataUrl;
+        let cdpData = null;
         try {
-          dataUrl = await new Promise((resolve, reject) => {
-            chrome.tabs.captureVisibleTab(tab.windowId, { format: fmt === 'png' ? 'png' : 'jpeg', quality: fmt === 'png' ? undefined : quality }, (u) => {
-              if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
-              resolve(u);
+          try {
+            dataUrl = await new Promise((resolve, reject) => {
+              chrome.tabs.captureVisibleTab(tab.windowId, { format: fmt === 'png' ? 'png' : 'jpeg', quality: fmt === 'png' ? undefined : quality }, (u) => {
+                if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
+                resolve(u);
+              });
             });
-          });
+          } catch (capErr) {
+            // Chrome sometimes fails captureVisibleTab with "image readback failed".
+            // Fallback: CDP screenshot on the now-active tab (surface is rendered).
+            await cdp(params.tabId, 'Page.enable');
+            const r = await Promise.race([
+              cdp(params.tabId, 'Page.captureScreenshot', { format: fmt === 'png' ? 'png' : 'jpeg', quality: fmt === 'png' ? undefined : quality, fromSurface: true, captureBeyondViewport: false }),
+              new Promise((_, rej) => setTimeout(() => rej(new Error('CDP 截图超时')), 8000)),
+            ]);
+            cdpData = r.data;
+          }
         } finally {
           // Restore the previously active tab (best effort).
           if (prev && prev.id !== params.tabId) {
             await new Promise((r) => chrome.tabs.update(prev.id, { active: true }, r));
           }
         }
-        result = { ok: true, data: String(dataUrl).split(',')[1] || '', mime: fmt === 'png' ? 'image/png' : 'image/jpeg' };
+        const b64 = cdpData || (String(dataUrl).split(',')[1] || '');
+        if (!b64) throw new Error('截图返回空数据');
+        result = { ok: true, data: b64, mime: fmt === 'png' ? 'image/png' : 'image/jpeg' };
         break;
       }
       case 'close_tab': await closeTab(params.tabId); result = { ok: true }; break;
