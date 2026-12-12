@@ -33,6 +33,45 @@
 
 ---
 
+# 浏览器桥接扩展（bridge_* 工具）
+
+仓库内的 `browser-extension/` 目录是配套 **Edge / Chrome 浏览器扩展**，让 DSH 的 `bridge_*` 工具（`bridge_open` / `bridge_read` / `bridge_eval` / `bridge_click` / `bridge_close` 等）在你**自己的浏览器**里开后台标签页，复用已有登录态，不抢焦点、不显示操作过程。
+
+## 安装（一次性，约 1 分钟）
+
+1. 打开你的日常浏览器扩展页：
+   - Edge：`edge://extensions`
+   - Chrome：`chrome://extensions`
+2. 打开左下角（或右上角）的 **开发者模式**。
+3. 点 **加载解压缩的扩展**（Load unpacked）。
+4. 选择本仓库的 `browser-extension/` 目录，例如：
+   ```
+   D:\dsh\workspace\better-computer-use\browser-extension
+   ```
+5. 扩展出现后确认已启用。
+
+> 也可以直接下载本仓库 Release 里的 `browser-extension.zip`，解压后选择解压出的 `browser-extension` 目录。
+
+## 验证
+
+在 DSH 里调用 `bridge_status`，应返回「浏览器扩展已连接，可正常使用」。
+
+## 用法
+
+```
+bridge_open("https://www.luogu.com.cn/problem/P10268")  # 后台标签页打开
+bridge_read()                                            # 读内容（用你的登录态）
+bridge_eval("document.title")                            # 执行 JS
+bridge_click("button.xxx")                               # 点击
+bridge_close()                                           # 关闭
+```
+
+relay 会在首次调用时自动启动（`127.0.0.1:19988`），后台标签页不会激活、不抢焦点。
+
+> 注意：`browser-extension` 目录不能删除或移动，否则扩展失效。详细步骤也见 `browser-extension/INSTALL.md`。
+
+---
+
 # 中文文档
 
 ## 这是什么？
