@@ -129,7 +129,11 @@ flowchart LR
 | 安全护栏 | 快照 TTL、应用白名单、危险操作审批、密码框保护 |
 | 跨平台 | macOS 已验证；Windows/Linux 需按真实环境完成平台验收 |
 
-## 12 个模型工具
+## 40 个模型工具
+
+本插件共注册 37 个工具，分为六组：
+
+### 桌面操作（12 个）
 
 | 工具 | 作用 | 主要参数 |
 |---|---|---|
@@ -145,6 +149,37 @@ flowchart LR
 | `computer_wait` | 等待界面加载或动画完成 | `ms`，最大 60000 |
 | `app_list` | 列出正在运行的应用 | 无 |
 | `app_launch` | 启动应用 | `name` 或 `bundle_id`，可选 `bring_to_front` |
+
+### 任意窗口截图（2 个，v0.4.0 新增）
+
+| 工具 | 作用 | 主要参数 |
+|---|---|---|
+| `global_windows` | 列出当前所有可见窗口（应用名、pid、窗口 id、标题） | 无 |
+| `global_screenshot` | 截取**任意窗口**（不激活、不抢焦点），支持 pid / windowId / 标题关键词 / windowIndex | `pid`, `windowId`, `title`, `windowIndex`, `maxDimension` |
+
+### 浏览器桥接（11 个，需先安装浏览器扩展，见本文顶部）
+
+| 工具 | 作用 |
+|---|---|
+| `bridge_browsers` | 列出已连接的浏览器（edge/chrome）和默认浏览器 |
+| `bridge_set_default` | 设置默认浏览器 |
+| `bridge_status` | 检查浏览器扩展是否连接 |
+| `bridge_open` | 后台标签页打开 URL（复用登录态，不抢焦点） |
+| `bridge_navigate` | 后台标签页导航到 URL |
+| `bridge_read` | 读取后台标签页文本（可传 CSS 选择器） |
+| `bridge_eval` | 后台标签页执行 JS |
+| `bridge_click` | 点击后台标签页元素（CSS 选择器） |
+| `bridge_upload` | 上传文件到后台标签页（直接设置文件输入框） |
+| `bridge_screenshot` | 截取后台标签页画面（不抢焦点） |
+| `bridge_close` | 关闭当前后台标签页 |
+
+### 隔离浏览器 / 用户 Edge / 无头浏览器（15 个）
+
+| 分组 | 工具 |
+|---|---|
+| 隔离 Edge（`stealth_*`，无登录态、最小化） | `stealth_navigate`, `stealth_type`, `stealth_click`, `stealth_read`, `stealth_close` |
+| 用户 Edge（`useredge_*`，复用登录态） | `useredge_open`, `useredge_read`, `useredge_close`, `useredge_restore` |
+| 无头浏览器（`headless_*`） | `headless_navigate`, `headless_read`, `headless_eval`, `headless_close`, `headless_login`, `headless_login_done` |
 
 ## 快速开始
 
@@ -511,22 +546,16 @@ Make sure the host loads the bundle and that `cua-driver` is available in `PATH`
 On Windows, the official installer layout is also detected automatically at
 `%USERPROFILE%\\.cua-driver\\packages\\current\\cua-driver.exe`, which covers GUI hosts whose PATH does not include the driver.
 
-## Tools
+## 40 tools
 
-| Tool | Purpose | Main parameters |
-|---|---|---|
-| `screen_observe` | Observe a window, AX/UIA elements, coordinates, or a screenshot | `window`, `mode`, `query`, `maxElements` |
-| `screen_zoom` | Capture a smaller region for visual inspection | `window_id`, `pid`, `x1`, `y1`, `x2`, `y2` |
-| `computer_click` | Click an element or screenshot coordinate | `element` or `x,y`; optional `count` |
-| `computer_double_click` | Double-click an element or coordinate | `element` or `x,y` |
-| `computer_right_click` | Right-click an element or coordinate | `element` or `x,y` |
-| `computer_type` | Type into the focused or selected field | `text`, optional `element` |
-| `computer_key` | Send a key or shortcut | `key`, e.g. `return`, `cmd+c` |
-| `computer_scroll` | Scroll a target window | `direction`, `amount`, optional `element` |
-| `computer_drag` | Drag between screenshot coordinates | `from_x`, `from_y`, `to_x`, `to_y` |
-| `computer_wait` | Wait for a page load or animation | `ms`, max 60000 |
-| `app_list` | List running applications | none |
-| `app_launch` | Launch an application | `name` or `bundle_id`; optional `bring_to_front` |
+The plugin registers 40 tools in six groups:
+
+- **Desktop (12)**: `screen_observe`, `screen_zoom`, `computer_click`, `computer_double_click`, `computer_right_click`, `computer_type`, `computer_key`, `computer_scroll`, `computer_drag`, `computer_wait`, `app_list`, `app_launch`.
+- **Any-window screenshot (2, v0.4.0)**: `global_windows`, `global_screenshot` — capture any window without focusing it.
+- **Browser bridge (11, requires the browser extension — see the install section at the top)**: `bridge_browsers`, `bridge_set_default`, `bridge_status`, `bridge_open`, `bridge_navigate`, `bridge_read`, `bridge_eval`, `bridge_click`, `bridge_upload`, `bridge_screenshot`, `bridge_close`.
+- **Isolated Edge (5)**: `stealth_navigate`, `stealth_type`, `stealth_click`, `stealth_read`, `stealth_close`.
+- **User Edge (4)**: `useredge_open`, `useredge_read`, `useredge_close`, `useredge_restore`.
+- **Headless browser (6)**: `headless_navigate`, `headless_read`, `headless_eval`, `headless_close`, `headless_login`, `headless_login_done`.
 
 ## The standard action loop
 
