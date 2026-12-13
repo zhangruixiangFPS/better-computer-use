@@ -71,9 +71,35 @@ async function navigate(tabId, url) {
 }
 
 async function readText(tabId, selector) {
-  const expr = selector
-    ? `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return e?e.innerText:"(未找到)"})()`
-    : `document.title + "\\n" + (document.body?.innerText||"").slice(0,4000)`;
+  if (selector) {
+    return evaluate(tabId, `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return e?e.innerText:"(未找到)"})()`);
+  }
+  const plain = await evaluate(tabId, `document.title + "\n" + (document.body?.innerText||"").slice(0,4000)`);
+  // QOJ and similar sites render statements in a PDF iframe; body text has only nav.
+  const hasPdfIframe = await evaluate(tabId, `!!document.querySelector('iframe[src*="statement"],iframe[id*="statement"],iframe[src$=".pdf"]')`);
+  if (!hasPdfIframe || (plain && plain.length > 500)) return plain;
+  const expr = `(async () => {
+    try {
+      const cdn = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+      if (!window.pdfjsLib) {
+        await new Promise((res, rej) => {
+          const s = document.createElement('script'); s.src = cdn + 'pdf.min.js';
+          s.onload = res; s.onerror = rej; document.head.appendChild(s);
+        });
+      }
+      pdfjsLib.GlobalWorkerOptions.workerSrc = cdn + 'pdf.worker.min.js';
+      const f = document.querySelector('iframe[src*="statement"],iframe[id*="statement"],iframe[src$=".pdf"]');
+      const pdf = await pdfjsLib.getDocument(f.src).promise;
+      let text = '';
+      for (let i = 1; i <= Math.min(pdf.numPages, 8); i++) {
+        const tc = await (await pdf.getPage(i)).getTextContent();
+        text += tc.items.map(x => x.str).join(' ') + '\n';
+      }
+      return document.title + '\n[PDF 题面提取]\n' + text.slice(0, 16000);
+    } catch (e) {
+      return ${JSON.stringify(plain)} + '\n[PDF 提取失败] ' + e.message;
+    }
+  })()`;
   return evaluate(tabId, expr);
 }
 
@@ -94,6 +120,24 @@ async function handleRequest(msg) {
         break;
       }
       case 'navigate': result = { ok: true, value: await navigate(params.tabId, params.url) }; break;
+
+      case 'read_html': {
+        // Simplified HTML of the main content: strip scripts/styles/nav, keep structure.
+        const expr = `(() => {
+          const clone = document.body.cloneNode(true);
+          clone.querySelectorAll('script,style,noscript,svg,nav,header,footer,iframe').forEach(e => e.remove());
+          // Prefer the main article/content area if present
+          const main = clone.querySelector('article,[role=main],main,.content,#content,.problem-statement') || clone;
+          let html = main.innerHTML
+            .replace(/\s+/g, ' ')
+            .replace(/<a\b[^>]*>/g, '<a>')
+            .replace(/<[^>]+>/g, m => /^<(br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/pre)\b/i.test(m) ? '\n' : m)
+            .replace(/&nbsp;/g, ' ').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
+          return document.title + '\n' + html.slice(0, 20000);
+        })()`;
+        result = { ok: true, value: await evaluate(params.tabId, expr) };
+        break;
+      }
       case 'read': result = { ok: true, value: await readText(params.tabId, params.selector) }; break;
       case 'eval': result = { ok: true, value: await evaluate(params.tabId, params.expression) }; break;
       case 'click': {

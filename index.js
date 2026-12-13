@@ -33,7 +33,7 @@ import { screenObserve, screenZoom } from './lib/observe.js'
 import { stealthNavigate, stealthType, stealthClick, stealthRead, stealthClose } from './lib/stealth.js'
 import { useredgeOpen, useredgeRead, useredgeClose, useredgeRestore } from './lib/useredge.js'
 import { headlessNavigate, headlessRead, headlessEval, headlessClose, headlessLogin, headlessLoginDone } from './lib/headless.js'
-import { bridgeStatus, bridgeOpen, bridgeNavigate, bridgeRead, bridgeEval, bridgeClick, bridgeUpload, bridgeScreenshot, bridgeClose } from './lib/bridge.js'
+import { bridgeStatus, bridgeBrowsers, bridgeSetDefault, bridgeOpen, bridgeNavigate, bridgeRead, bridgeFullRead, bridgeEval, bridgeClick, bridgeUpload, bridgeScreenshot, bridgeClose } from './lib/bridge.js'
 import {
   click, doubleClick, rightClick, typeText, key, scroll, drag, wait, listApps, launchApp,
 } from './lib/actions.js'
@@ -526,6 +526,12 @@ export function apply(ctx, config) {
     description: '读取后台标签页文本；可传 CSS 选择器。',
     parameters: { selector: { type: 'string' } }, output: OUT(),
     execute: wrap('bridge_read', async (args) => bridgeRead(args.selector)),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'bridge_full_read',
+    description: '读取当前后台标签页【简化后的正文 HTML】：去掉脚本/样式/导航，保留标题、段落、列表、表格等结构与文字，比纯文本更适合读题面/文档。注意：若正文在 PDF iframe 中（如 QOJ 题面），本工具读不到，请用 bridge_read（它会用 pdf.js 提取 PDF）。',
+    parameters: { browser: { type: 'string', description: '可选：edge 或 chrome。' } }, output: OUT(),
+    execute: wrap('bridge_full_read', async (args) => bridgeFullRead(args.browser)),
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_eval',
