@@ -144,19 +144,35 @@ async function handleRequest(msg) {
         const withTimeout = (p, ms, label) => Promise.race([
           p, new Promise((_, rej) => setTimeout(() => rej(new Error(label + ' 超时')), ms)),
         ]);
+        // A background tab has no rendered surface, and modern Chrome only allows
+        // fromSurface screenshots. Briefly activate the tab (no callback wait, which
+        // can hang), let it paint, capture, then restore the previously active tab.
+        let prevId = null;
+        try {
+          const prev = await withTimeout(new Promise((r) => chrome.tabs.query({ active: true, currentWindow: true }, (t) => r(t && t[0] || null))), 2500, 'query');
+          prevId = prev && prev.id;
+        } catch {}
+        try { chrome.tabs.update(params.tabId, { active: true }, () => {}); } catch {}
+        await new Promise((r) => setTimeout(r, 350));
         let b64 = '';
         try {
           const r = await withTimeout(
             cdp(params.tabId, 'Page.captureScreenshot', {
               format: fmt === 'png' ? 'png' : 'jpeg',
               quality: fmt === 'png' ? undefined : quality,
-              fromSurface: false,
+              fromSurface: true,
               captureBeyondViewport: false,
             }),
             15000, 'CDP 截图',
           );
           b64 = r.data || '';
-        } catch (e) { throw new Error('截图失败: ' + (e.message || e)); }
+        } catch (e) {
+          throw new Error('截图失败: ' + (e.message || e));
+        } finally {
+          if (prevId && prevId !== params.tabId) {
+            try { chrome.tabs.update(prevId, { active: true }, () => {}); } catch {}
+          }
+        }
         if (!b64) throw new Error('截图返回空数据');
         result = { ok: true, data: b64, mime: fmt === 'png' ? 'image/png' : 'image/jpeg' };
         break;
