@@ -642,3 +642,8 @@ The runtime verification requires a working `harness-desktop` installation and `
 ---
 
 Not affiliated with DeepSeek. DeepSeek Harness is an open-source project by [DeepSeek AI](https://deepseek.com).
+
+
+## Agent 使用说明
+
+完整的工具用法、已知限制和依赖见 [USAGE.md](./USAGE.md)。

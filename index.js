@@ -511,7 +511,7 @@ export function apply(ctx, config) {
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_open',
-    description: '你的浏览器后台标签页打开 URL（复用登录态，不抢焦点、不显示过程）。需装扩展。',
+    description: '在你的浏览器后台标签页打开 URL（复用登录态，不抢焦点、不显示过程）。需先装 DSH Browser Bridge 扩展。',
     parameters: { url: { type: 'string', required: true, description: '目标 URL。' } }, output: OUT(),
     execute: wrap('bridge_open', async (args) => bridgeOpen(args.url)),
   }))
@@ -523,13 +523,13 @@ export function apply(ctx, config) {
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_read',
-    description: '读取后台标签页文本；可传 CSS 选择器。',
+    description: '读取后台标签页正文。PDF 题面（QOJ 等）会自动用 pdf.js 提取，直接调用即可。若正文在 PDF iframe 且提取失败，改用 global_screenshot 看画面。',
     parameters: { selector: { type: 'string' } }, output: OUT(),
     execute: wrap('bridge_read', async (args) => bridgeRead(args.selector)),
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_full_read',
-    description: '读取当前后台标签页【简化后的正文 HTML】：去掉脚本/样式/导航，保留标题、段落、列表、表格等结构与文字，比纯文本更适合读题面/文档。注意：若正文在 PDF iframe 中（如 QOJ 题面），本工具读不到，请用 bridge_read（它会用 pdf.js 提取 PDF）。',
+    description: '读取简化后的正文 HTML（去脚本/样式，保留结构），适合文档。注意：PDF iframe 里的题面读不到，请用 bridge_read。',
     parameters: { browser: { type: 'string', description: '可选：edge 或 chrome。' } }, output: OUT(),
     execute: wrap('bridge_full_read', async (args) => bridgeFullRead(args.browser)),
   }))
@@ -553,7 +553,7 @@ export function apply(ctx, config) {
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_upload',
-    description: '上传文件到后台标签页：直接给页面文件输入框设置本地文件，不弹系统窗口、不抢焦点。遇到文件上传时【不要点上传按钮】，直接用本工具传文件路径即可；不传 selector 时自动查找页面的文件输入框。',
+    description: '上传文件：直接给页面文件输入框设置本地文件，不弹系统窗口、不抢焦点。遇到文件上传【不要点上传按钮】，直接用本工具传文件路径；不传 selector 自动查找。',
     parameters: {
       selector: { type: 'string', description: '可选：文件输入框 CSS 选择器；不传则自动查找页面第一个文件输入框。' },
       files: { type: 'array', items: { type: 'string' }, required: true, description: '本地文件绝对路径数组。' },
@@ -565,7 +565,7 @@ export function apply(ctx, config) {
   // 截图：保存为附件并返回图片块（模型直接看图）
   ctx.tools.register(defineTool({
     name: 'bridge_screenshot',
-    description: '截取后台标签页画面（不抢焦点、不显示过程）。注意：后台标签页可能没有渲染画面，此工具不稳定，可能报 image readback failed 或超时；失败时请改用 global_screenshot(title="Edge" 或 "Chrome") 直接截窗口。',
+    description: '截取后台标签页图。不稳定：后台标签可能无渲染画面，常报 image readback failed 或超时；失败时改用 global_screenshot(title="Edge"/"Chrome")。',
     parameters: {
       format: { type: 'string', enum: ['jpeg', 'png'], description: '可选：默认 jpeg。' },
       quality: { type: 'integer', description: '可选：jpeg 质量 1-100，默认 70。' },
@@ -594,7 +594,7 @@ export function apply(ctx, config) {
   }))
   ctx.tools.register(defineTool({
     name: 'global_screenshot',
-    description: '截取任意窗口的截图（不激活窗口、不抢焦点），以图片返回模型直接看。可传 pid+windowId，或 title 关键词，或 windowIndex；默认截最前面的窗口。',
+    description: '截取任意窗口截图（不激活、不抢焦点），以图片返回。可传 title/pid+windowId/windowIndex；默认截最前窗口。',
     parameters: {
       pid: { type: 'integer', description: '可选：目标窗口所属进程 pid。' },
       windowId: { type: 'integer', description: '可选：目标窗口 id。' },
