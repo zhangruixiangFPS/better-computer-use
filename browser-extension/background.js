@@ -136,48 +136,27 @@ async function handleRequest(msg) {
         break;
       }
       case 'screenshot': {
-        // Capture via CDP Page.captureScreenshot. chrome.tabs.captureVisibleTab can hang
-        // forever on a background/unfocused window, so every Chrome-API step is wrapped
-        // in a hard timeout and we fall back to CDP directly.
+        // Pure CDP screenshot: never touch chrome.tabs (update/get/captureVisibleTab all
+        // can hang depending on window focus). The tab is already debugger-attached by
+        // every other bridge tool. A hard timeout guarantees we always answer the relay.
         const fmt = params.format || 'jpeg';
         const quality = params.quality || 70;
         const withTimeout = (p, ms, label) => Promise.race([
           p, new Promise((_, rej) => setTimeout(() => rej(new Error(label + ' 超时')), ms)),
         ]);
-        const tab = await withTimeout(new Promise((r) => chrome.tabs.get(params.tabId, (t) => r(t || null))), 3000, 'get tab');
-        if (!tab) throw new Error('标签不存在: ' + params.tabId);
-        let prev = null;
-        try { prev = await withTimeout(new Promise((r) => chrome.tabs.query({ active: true, currentWindow: true }, (t) => r(t && t[0] || null))), 3000, 'query tab'); } catch {}
-        let activated = false;
-        try {
-          await withTimeout(new Promise((r) => chrome.tabs.update(params.tabId, { active: true }, () => r())), 3000, 'activate tab');
-          activated = true;
-          await new Promise((r) => setTimeout(r, 300));
-        } catch {}
         let b64 = '';
         try {
-          await cdp(params.tabId, 'Page.enable');
           const r = await withTimeout(
-            cdp(params.tabId, 'Page.captureScreenshot', { format: fmt === 'png' ? 'png' : 'jpeg', quality: fmt === 'png' ? undefined : quality, fromSurface: false, captureBeyondViewport: false }),
-            12000, 'CDP 截图',
+            cdp(params.tabId, 'Page.captureScreenshot', {
+              format: fmt === 'png' ? 'png' : 'jpeg',
+              quality: fmt === 'png' ? undefined : quality,
+              fromSurface: false,
+              captureBeyondViewport: false,
+            }),
+            15000, 'CDP 截图',
           );
           b64 = r.data || '';
-        } catch (e) {
-          // Last resort: captureVisibleTab with a hard timeout.
-          try {
-            const u = await withTimeout(new Promise((resolve, reject) => {
-              chrome.tabs.captureVisibleTab(tab.windowId, { format: fmt === 'png' ? 'png' : 'jpeg', quality: fmt === 'png' ? undefined : quality }, (url) => {
-                if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
-                resolve(url);
-              });
-            }), 8000, 'captureVisibleTab');
-            b64 = String(u).split(',')[1] || '';
-          } catch (e2) { throw new Error('截图失败: ' + (e2.message || e2)); }
-        } finally {
-          if (activated && prev && prev.id !== params.tabId) {
-            try { await withTimeout(new Promise((r) => chrome.tabs.update(prev.id, { active: true }, () => r())), 3000, 'restore tab'); } catch {}
-          }
-        }
+        } catch (e) { throw new Error('截图失败: ' + (e.message || e)); }
         if (!b64) throw new Error('截图返回空数据');
         result = { ok: true, data: b64, mime: fmt === 'png' ? 'image/png' : 'image/jpeg' };
         break;
