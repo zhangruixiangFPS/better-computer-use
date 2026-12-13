@@ -136,43 +136,48 @@ async function handleRequest(msg) {
         break;
       }
       case 'screenshot': {
-        // CDP Page.captureScreenshot needs a rendered surface; background tabs have none.
-        // Use chrome.tabs.captureVisibleTab: temporarily select the tab, capture, then restore
-        // the previously active tab. The browser WINDOW itself is never activated/focused,
-        // so the user does not see anything.
+        // Capture via CDP Page.captureScreenshot. chrome.tabs.captureVisibleTab can hang
+        // forever on a background/unfocused window, so every Chrome-API step is wrapped
+        // in a hard timeout and we fall back to CDP directly.
         const fmt = params.format || 'jpeg';
         const quality = params.quality || 70;
-        const tab = await new Promise((r) => chrome.tabs.get(params.tabId, r));
-        const prev = await new Promise((r) => chrome.tabs.query({ active: true, currentWindow: true }, (t) => r(t[0])));
-        await new Promise((r) => chrome.tabs.update(params.tabId, { active: true }, r));
-        await new Promise((r) => setTimeout(r, 600));
-        let dataUrl;
-        let cdpData = null;
+        const withTimeout = (p, ms, label) => Promise.race([
+          p, new Promise((_, rej) => setTimeout(() => rej(new Error(label + ' 超时')), ms)),
+        ]);
+        const tab = await withTimeout(new Promise((r) => chrome.tabs.get(params.tabId, (t) => r(t || null))), 3000, 'get tab');
+        if (!tab) throw new Error('标签不存在: ' + params.tabId);
+        let prev = null;
+        try { prev = await withTimeout(new Promise((r) => chrome.tabs.query({ active: true, currentWindow: true }, (t) => r(t && t[0] || null))), 3000, 'query tab'); } catch {}
+        let activated = false;
         try {
+          await withTimeout(new Promise((r) => chrome.tabs.update(params.tabId, { active: true }, () => r())), 3000, 'activate tab');
+          activated = true;
+          await new Promise((r) => setTimeout(r, 300));
+        } catch {}
+        let b64 = '';
+        try {
+          await cdp(params.tabId, 'Page.enable');
+          const r = await withTimeout(
+            cdp(params.tabId, 'Page.captureScreenshot', { format: fmt === 'png' ? 'png' : 'jpeg', quality: fmt === 'png' ? undefined : quality, fromSurface: false, captureBeyondViewport: false }),
+            12000, 'CDP 截图',
+          );
+          b64 = r.data || '';
+        } catch (e) {
+          // Last resort: captureVisibleTab with a hard timeout.
           try {
-            dataUrl = await new Promise((resolve, reject) => {
-              chrome.tabs.captureVisibleTab(tab.windowId, { format: fmt === 'png' ? 'png' : 'jpeg', quality: fmt === 'png' ? undefined : quality }, (u) => {
+            const u = await withTimeout(new Promise((resolve, reject) => {
+              chrome.tabs.captureVisibleTab(tab.windowId, { format: fmt === 'png' ? 'png' : 'jpeg', quality: fmt === 'png' ? undefined : quality }, (url) => {
                 if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
-                resolve(u);
+                resolve(url);
               });
-            });
-          } catch (capErr) {
-            // Chrome sometimes fails captureVisibleTab with "image readback failed".
-            // Fallback: CDP screenshot on the now-active tab (surface is rendered).
-            await cdp(params.tabId, 'Page.enable');
-            const r = await Promise.race([
-              cdp(params.tabId, 'Page.captureScreenshot', { format: fmt === 'png' ? 'png' : 'jpeg', quality: fmt === 'png' ? undefined : quality, fromSurface: true, captureBeyondViewport: false }),
-              new Promise((_, rej) => setTimeout(() => rej(new Error('CDP 截图超时')), 8000)),
-            ]);
-            cdpData = r.data;
-          }
+            }), 8000, 'captureVisibleTab');
+            b64 = String(u).split(',')[1] || '';
+          } catch (e2) { throw new Error('截图失败: ' + (e2.message || e2)); }
         } finally {
-          // Restore the previously active tab (best effort).
-          if (prev && prev.id !== params.tabId) {
-            await new Promise((r) => chrome.tabs.update(prev.id, { active: true }, r));
+          if (activated && prev && prev.id !== params.tabId) {
+            try { await withTimeout(new Promise((r) => chrome.tabs.update(prev.id, { active: true }, () => r())), 3000, 'restore tab'); } catch {}
           }
         }
-        const b64 = cdpData || (String(dataUrl).split(',')[1] || '');
         if (!b64) throw new Error('截图返回空数据');
         result = { ok: true, data: b64, mime: fmt === 'png' ? 'image/png' : 'image/jpeg' };
         break;
