@@ -38,6 +38,7 @@ import {
   click, doubleClick, rightClick, typeText, key, scroll, drag, wait, listApps, launchApp,
 } from './lib/actions.js'
 import { guard } from './lib/guard.js'
+import { globalWindows, globalScreenshot } from './lib/globalshot.js'
 import { cuaCall, CUA_SESSION } from './lib/cua.js'
 
 export const name = 'dsh-computer-use'
@@ -558,7 +559,7 @@ export function apply(ctx, config) {
   // 截图：保存为附件并返回图片块（模型直接看图）
   ctx.tools.register(defineTool({
     name: 'bridge_screenshot',
-    description: '截取后台标签页画面（不抢焦点、不显示操作过程），以图片返回，模型可直接看图。',
+    description: '截取后台标签页画面（不抢焦点、不显示过程）。注意：后台标签页可能没有渲染画面，此工具不稳定，可能报 image readback failed 或超时；失败时请改用 global_screenshot(title="Edge" 或 "Chrome") 直接截窗口。',
     parameters: {
       format: { type: 'string', enum: ['jpeg', 'png'], description: '可选：默认 jpeg。' },
       quality: { type: 'integer', description: '可选：jpeg 质量 1-100，默认 70。' },
