@@ -1,12 +1,12 @@
-// DSH Web client plugin: render image blocks from screenshot tools inline.
+// DSH Web client: render screenshot images inline after the tool call message.
+// Registers a toolview for our screenshot tools; falls back to the host card otherwise.
 window.__ModuleLoader__.load({
   id: 'dsh-computer-use',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
-    const NS = 'conversation';
 
-    function imageRefs(block) {
+    function collectImages(block) {
       const content = block && block.content;
       if (!Array.isArray(content)) return [];
       const refs = [];
@@ -18,34 +18,33 @@ window.__ModuleLoader__.load({
       return refs;
     }
 
-    function ScreenshotView(props) {
-      const { block, renderSlot, loadImage, useDisclosure } = props;
-      const refs = imageRefs(block);
-      const disclosure = useDisclosure ? useDisclosure() : { expanded: true };
-      if (!refs.length) return null;
-      const meta = h('div', { style: { fontSize: '11px', opacity: 0.7, marginTop: '4px' } },
-        refs.map((a, i) => h('div', { key: a.attachmentId + ':' + i },
-          (a.width || '?') + 'x' + (a.height || '?') + ' · ' + (a.bytes || 0) + ' B')));
-      return h('div', { style: { margin: '4px 0 4px 4px' } },
+    function ScreenshotToolView(props) {
+      const { block, renderSlot, loadImage, toolName, fallback } = props;
+      const name = toolName || (block && block.call && block.call.name) || '';
+      const refs = collectImages(block);
+      // Only handle our screenshot tools; everything else uses the host card.
+      if ((name !== 'global_screenshot' && name !== 'bridge_screenshot') || !refs.length) {
+        return fallback ? fallback() : null;
+      }
+      return h('div', { style: { margin: '6px 0 6px 4px' } },
         renderSlot && loadImage
-          ? renderSlot('tool.call.images', { images: refs.map((attachment) => ({ attachment })), loadImage, align: 'start' })
-          : null,
-        meta);
+          ? renderSlot('tool.call.images', {
+              images: refs.map((attachment) => ({ attachment })),
+              loadImage,
+              align: 'start',
+            })
+          : null);
     }
 
     return {
       inject: ['slots'],
       apply(ctx) {
-        ctx.slots.inject('tool.call.toolview', function* () {
-          for (const key of ['global_screenshot', 'bridge_screenshot']) {
-            yield ctx.slots.register({
-              name: 'tool.call.toolview',
-              key,
-              locale: NS,
-              children: { 'tool.call.images': { kind: 'single', scope: 'session' } },
-            }, ScreenshotView);
-          }
-        });
+        ctx.slots.inject('tool.call.toolview', () =>
+          ctx.slots.register(
+            { name: 'tool.call.toolview', locale: 'conversation' },
+            ScreenshotToolView
+          )
+        );
       },
     };
   },

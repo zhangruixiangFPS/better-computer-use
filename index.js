@@ -98,19 +98,17 @@ const IMAGE_FIELD = {
 /** render：值含 image 时追加图片块（主模型原生直读）。 */
 export function renderWithImage(_args, value) {
   if (!value.image) return [{ type: 'text', text: value.result }]
+  const a = value.image
+  // Emit the same envelope DSH's built-in read_image uses, so the Web UI can
+  // recognize the adjacent image block and render it as a gallery.
+  const envelope = '<path>' + String(a.name || 'screenshot') + '</path> <type>image</type> <content> ' + a.mediaType + ' image, ' + (a.width || '?') + 'x' + (a.height || '?') + ' px, ' + a.bytes + ' bytes </content>'
   return [
-    { type: 'text', text: value.result },
-    {
-      type: 'image',
-      attachment: {
-        attachmentId: value.image.attachmentId,
-        mediaType: value.image.mediaType,
-        bytes: value.image.bytes,
-        width: value.image.width,
-        height: value.image.height,
-        ...value.image.name === undefined ? {} : { name: value.image.name },
-      },
-    },
+    { type: 'text', text: envelope },
+    { type: 'image', attachment: {
+        attachmentId: a.attachmentId, mediaType: a.mediaType, bytes: a.bytes,
+        width: a.width, height: a.height,
+        ...a.name === undefined ? {} : { name: a.name },
+      } },
   ]
 }
 
@@ -571,7 +569,7 @@ export function apply(ctx, config) {
       quality: { type: 'integer', description: '可选：jpeg 质量 1-100，默认 70。' },
       browser: { type: 'string', description: '可选：edge 或 chrome。' },
     },
-    output: { ...OUT({ ...IMAGE_FIELD }), render: renderWithImage },
+    output: { ...OUT({ ...IMAGE_FIELD }), render: renderWithImage, presentationMeta: (_a, v) => v.image ? { path: String(v.image.name || 'screenshot') } : {} },
     execute: wrap('bridge_screenshot', async (args) => {
       const shot = await bridgeScreenshot(args.format, args.quality, args.browser)
       if (!shot.ok) return { ok: false, result: shot.result }
@@ -579,7 +577,7 @@ export function apply(ctx, config) {
       if (!attachments) return { ok: false, result: '当前环境未挂载 attachments，无法返回图片。' }
       const data = Buffer.from(shot.data, 'base64')
       const ref = await attachments.saveImage({ data, mediaType: shot.mime, name: 'bridge-shot.' + (shot.mime === 'image/png' ? 'png' : 'jpg') })
-      return { ok: true, result: '已截取后台标签页画面。', image: {
+      const disk = attachmentDiskPath(ref.attachmentId); return { ok: true, result: '已截取后台标签页画面。' + (disk ? '\n图片文件：' + disk + '（用 read_image 打开即可在对话显示）' : ''), image: {
         attachmentId: ref.attachmentId, mediaType: ref.mediaType, bytes: ref.bytes,
         width: ref.width, height: ref.height, name: ref.name,
       } }
@@ -602,7 +600,7 @@ export function apply(ctx, config) {
       windowIndex: { type: 'integer', description: '可选：global_windows 列表中的序号，默认 0（最前窗口）。' },
       maxDimension: { type: 'integer', description: '可选：截图长边像素上限，默认 1280。' },
     },
-    output: { ...OUT({ ...IMAGE_FIELD }), render: renderWithImage },
+    output: { ...OUT({ ...IMAGE_FIELD }), render: renderWithImage, presentationMeta: (_a, v) => v.image ? { path: String(v.image.name || 'screenshot') } : {} },
     execute: wrap('global_screenshot', async (args) => {
       const shot = await globalScreenshot(args)
       if (!shot.ok) return { ok: false, result: shot.result }
@@ -610,7 +608,7 @@ export function apply(ctx, config) {
       if (!attachments) return { ok: false, result: '当前环境未挂载 attachments，无法返回图片。' }
       const data = Buffer.from(shot.data, 'base64')
       const ref = await attachments.saveImage({ data, mediaType: shot.mime, name: 'window-shot.' + (shot.mime === 'image/png' ? 'png' : 'jpg') })
-      return { ok: true, result: '已截图窗口：' + String(shot.windowTitle || '').slice(0, 80), image: {
+      const disk = attachmentDiskPath(ref.attachmentId); return { ok: true, result: '已截图窗口：' + String(shot.windowTitle || '').slice(0, 80) + (disk ? '\n图片文件：' + disk + '（用 read_image 打开即可在对话显示）' : ''), image: {
         attachmentId: ref.attachmentId, mediaType: ref.mediaType, bytes: ref.bytes,
         width: ref.width ?? shot.width, height: ref.height ?? shot.height, name: ref.name,
       } }
