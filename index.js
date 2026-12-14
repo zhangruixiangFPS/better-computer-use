@@ -33,7 +33,7 @@ import { screenObserve, screenZoom } from './lib/observe.js'
 import { stealthNavigate, stealthType, stealthClick, stealthRead, stealthClose } from './lib/stealth.js'
 import { useredgeOpen, useredgeRead, useredgeClose, useredgeRestore } from './lib/useredge.js'
 import { headlessNavigate, headlessRead, headlessEval, headlessClose, headlessLogin, headlessLoginDone } from './lib/headless.js'
-import { bridgeStatus, bridgeBrowsers, bridgeSetDefault, bridgeOpen, bridgeNavigate, bridgeRead, bridgeFullRead, bridgeEval, bridgeClick, bridgeUpload, bridgeScreenshot, bridgeClose } from './lib/bridge.js'
+import { bridgeStatus, bridgeBrowsers, bridgeSetDefault, bridgeOpen, bridgeNavigate, bridgeRead, bridgeFullRead, bridgeEval, bridgeClick, bridgeUpload, bridgeScreenshot, bridgeSetEditor, bridgeFind, bridgeWaitFor, bridgeClose } from './lib/bridge.js'
 import {
   click, doubleClick, rightClick, typeText, key, scroll, drag, wait, listApps, launchApp,
 } from './lib/actions.js'
@@ -615,6 +615,39 @@ export function apply(ctx, config) {
         width: ref.width ?? shot.width, height: ref.height ?? shot.height, name: ref.name,
       } }
     }),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'bridge_set_editor',
+    description: '可靠替换页面代码编辑器内容（CodeMirror/Monaco/Ace/textarea），不用点击/剪贴板，直接设置文本并校验。提交代码到洛谷等在线判题机时用这个，不要手动全选粘贴。',
+    parameters: {
+      text: { type: 'string', required: true, description: '要写入的完整文本（代码）。' },
+      selector: { type: 'string', description: '可选：编辑器 CSS 选择器，不传自动探测。' },
+      browser: { type: 'string', description: '可选：edge 或 chrome。' },
+    },
+    output: OUT(),
+    execute: wrap('bridge_set_editor', async (a) => bridgeSetEditor(a.text, { selector:a.selector, browser:a.browser })),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'bridge_find',
+    description: '按可访问名称/按钮文字/标题查找页面控件（如“提交答案”），返回匹配元素的标签、名称、CSS 选择器。控件定位优先用这个，不要猜选择器。',
+    parameters: {
+      query: { type: 'string', required: true, description: '控件名称关键词（支持中文）。' },
+      browser: { type: 'string', description: '可选：edge 或 chrome。' },
+    },
+    output: OUT(),
+    execute: wrap('bridge_find', async (a) => bridgeFind(a.query, { browser:a.browser })),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'bridge_wait_for',
+    description: '等待页面出现指定文字后返回页面内容（如等“Accepted”/“Judging”结束），适合提交后等评测结果。超时返回最后页面文本，不会空手而归。',
+    parameters: {
+      text: { type: 'string', required: true, description: '要等待出现的文字。' },
+      timeoutMs: { type: 'integer', description: '可选：超时毫秒，默认 60000。' },
+      intervalMs: { type: 'integer', description: '可选：轮询间隔毫秒，默认 2000。' },
+      browser: { type: 'string', description: '可选：edge 或 chrome。' },
+    },
+    output: OUT(),
+    execute: wrap('bridge_wait_for', async (a) => bridgeWaitFor(a.text, { timeoutMs:a.timeoutMs, intervalMs:a.intervalMs, browser:a.browser })),
   }))
   ctx.logger?.info('dsh-computer-use: 19 tools registered (12 base + 5 stealth + 4 headless incl login)')
 }
