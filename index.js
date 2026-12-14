@@ -577,7 +577,7 @@ export function apply(ctx, config) {
       if (!attachments) return { ok: false, result: '当前环境未挂载 attachments，无法返回图片。' }
       const data = Buffer.from(shot.data, 'base64')
       const ref = await attachments.saveImage({ data, mediaType: shot.mime, name: 'bridge-shot.' + (shot.mime === 'image/png' ? 'png' : 'jpg') })
-      const disk = attachmentDiskPath(ref.attachmentId); return { ok: true, result: '已截取后台标签页画面。' + (disk ? '\n图片文件：' + disk + '（用 read_image 打开即可在对话显示）' : ''), image: {
+      return { ok: true, result: '已截取后台标签页画面。', image: {
         attachmentId: ref.attachmentId, mediaType: ref.mediaType, bytes: ref.bytes,
         width: ref.width, height: ref.height, name: ref.name,
       } }
@@ -608,7 +608,7 @@ export function apply(ctx, config) {
       if (!attachments) return { ok: false, result: '当前环境未挂载 attachments，无法返回图片。' }
       const data = Buffer.from(shot.data, 'base64')
       const ref = await attachments.saveImage({ data, mediaType: shot.mime, name: 'window-shot.' + (shot.mime === 'image/png' ? 'png' : 'jpg') })
-      const disk = attachmentDiskPath(ref.attachmentId); return { ok: true, result: '已截图窗口：' + String(shot.windowTitle || '').slice(0, 80) + (disk ? '\n图片文件：' + disk + '（用 read_image 打开即可在对话显示）' : ''), image: {
+      return { ok: true, result: '已截图窗口：' + String(shot.windowTitle || '').slice(0, 80), image: {
         attachmentId: ref.attachmentId, mediaType: ref.mediaType, bytes: ref.bytes,
         width: ref.width ?? shot.width, height: ref.height ?? shot.height, name: ref.name,
       } }

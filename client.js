@@ -1,10 +1,11 @@
-// DSH Web client: render screenshot images inline after the tool call message.
-// Registers a toolview for our screenshot tools; falls back to the host card otherwise.
+// DSH Web client: inline image display for screenshot tools.
 window.__ModuleLoader__.load({
   id: 'dsh-computer-use',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
+    const NS = 'conversation';
+    const TOOLS = ['global_screenshot', 'bridge_screenshot'];
 
     function collectImages(block) {
       const content = block && block.content;
@@ -13,20 +14,18 @@ window.__ModuleLoader__.load({
       for (const part of content) {
         if (!part || part.type !== 'image' || !part.attachment) continue;
         const a = part.attachment;
-        if (typeof a.attachmentId === 'string' && a.attachmentId) refs.push(a);
+        if (a.attachmentId) refs.push(a);
       }
       return refs;
     }
 
     function ScreenshotToolView(props) {
-      const { block, renderSlot, loadImage, toolName, fallback } = props;
-      const name = toolName || (block && block.call && block.call.name) || '';
+      const { block, renderSlot, loadImage, fallback } = props;
+      const call = block && (block.kind ? block.call : block);
+      const name = call && call.name;
       const refs = collectImages(block);
-      // Only handle our screenshot tools; everything else uses the host card.
-      if ((name !== 'global_screenshot' && name !== 'bridge_screenshot') || !refs.length) {
-        return fallback ? fallback() : null;
-      }
-      return h('div', { style: { margin: '6px 0 6px 4px' } },
+      if (!TOOLS.includes(name) || !refs.length) return fallback ? fallback() : null;
+      return h('div', { 'data-dsh-shot-view': name, style: { margin: '6px 0 6px 4px' } },
         renderSlot && loadImage
           ? renderSlot('tool.call.images', {
               images: refs.map((attachment) => ({ attachment })),
@@ -39,12 +38,22 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       apply(ctx) {
-        ctx.slots.inject('tool.call.toolview', () =>
-          ctx.slots.register(
-            { name: 'tool.call.toolview', locale: 'conversation' },
-            ScreenshotToolView
-          )
-        );
+        // diagnostic marker to prove apply ran
+        try {
+          const d = document.createElement('div');
+          d.id = 'dsh-computer-use-client-applied';
+          d.style.display = 'none';
+          (document.head || document.body).appendChild(d);
+        } catch {}
+        for (const key of TOOLS) {
+          ctx.slots.inject('tool.call.toolview', () =>
+            ctx.slots.register(
+              { name: 'tool.call.toolview', key, locale: NS,
+                children: { 'tool.call.images': { kind: 'single', scope: 'session' } } },
+              ScreenshotToolView
+            )
+          );
+        }
       },
     };
   },
