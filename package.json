@@ -1,6 +1,6 @@
 {
     "name":  "dsh-computer-use",
-    "version":  "0.6.0-inline",
+    "version":  "0.6.1-inline2",
     "description":  "Computer Use 插件：虚拟鼠标真人操作 + 原生视觉模型接入（deepseek-v4-flash-vision-exp 直读截图），screen_observe 等 12 个模型友好工具",
     "type":  "module",
     "main":  "index.js",
@@ -36,7 +36,8 @@
                                "platform":  "web",
                                "immediately":  true,
                                "inject":  [
-                                              "@deepseek-ai/dsh-client-ui-conversation"
+                                              "@deepseek-ai/dsh-client-ui-conversation",
+                                              "@deepseek-ai/dsh-api-session-controller"
                                           ]
                            }
             },
@@ -75,7 +76,12 @@
                     "dsh":  "0.2.2-rc.5 || 0.2.3-alpha.2 || 0.2.3-alpha.3"
                 },
     "exports":  {
-                    ".":  "./index.js",
-                    "./client":  "./client.js"
+                    ".":  {
+                              "default":  "./index.js"
+                          },
+                    "./client":  {
+                                     "default":  "./client.js"
+                                 },
+                    "./package.json":  "./package.json"
                 }
 }
