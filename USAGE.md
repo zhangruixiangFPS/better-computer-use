@@ -1,52 +1,60 @@
-# dsh-computer-use 使用说明（给 Agent 读）
+# dsh-computer-use 使用说明（给 Agent）
 
-这套工具让 Agent 操作你的浏览器和桌面。**核心是 bridge_* 系列**（opencode 风格：后台标签页 + 你的登录态 + 不抢焦点）。
+## 用哪个工具（按优先级）
 
-## 一、浏览器任务（首选 bridge_*）
+| 场景 | 首选 | 何时回退 |
+|---|---|---|
+| 已登录网页操作 | `bridge_open` → `bridge_read` | Bridge 无法操作时才考虑其他桌面工具 |
+| 按按钮/文字操作控件 | `bridge_find` → 用返回的选择器 `bridge_click` | 找不到或有歧义才用 `bridge_eval` 检查 DOM |
+| 填代码编辑器 | `bridge_set_editor` | 工具确认成功后不要重复读取全文 |
+| 上传文件 | `bridge_upload` | 不要点上传按钮（会弹系统窗口） |
+| 提交后等评测 | `bridge_wait_for`（支持终态列表 + 记录链接） | 超时会返回最后页面状态 |
+| 截标签页图 | `bridge_screenshot`（可传 tabId） | 失败时报告原因，再用 `global_screenshot` 截窗口并说明区别 |
+| 截任意窗口 | `global_screenshot(title/pid+windowId)` | 不激活、不置顶窗口 |
+| 隔离/无窗口浏览器 | `stealth_*` / `headless_*` | 需要完全隔离或免登录的独立环境时 |
 
-前置条件：你日常 Edge/Chrome 装了 DSH Browser Bridge 扩展，`bridge_status` 显示"扩展已连接"。
+**减少无谓探索**：连接状态确认一次即可；常见控件先用 `bridge_find`；`bridge_eval` 只用于诊断/结构化提取，不要反复检查 DOM。
 
-```
-bridge_open(url)          # 后台标签页打开（复用登录态，不抢焦点、不显示过程）
-bridge_read()             # 读正文：纯文本；若正文在 PDF iframe 会自动用 pdf.js 提取
-bridge_full_read()        # 读简化后的正文 HTML（保留结构，适合文档；PDF 页面不适用）
-bridge_eval(expression)   # 在页面执行 JS（登录填表、提取结构化内容）
-bridge_click(selector)    # 点击元素（文件上传控件会被拦截，请用 bridge_upload）
-bridge_upload(files=[...])# 上传文件：直接设置文件输入框，不弹系统窗口；不传 selector 自动找
-bridge_screenshot()       # 截后台标签页图（不稳定！失败改用 global_screenshot）
-bridge_navigate(url)      # 当前后台标签页导航
-bridge_close()            # 关闭后台标签页
-bridge_browsers()         # 列出已连接的浏览器（edge/chrome）
-bridge_set_default(browser)  # 设置默认浏览器
-```
-
-所有 bridge 工具都可传 `browser: "edge" | "chrome"`，不传用默认。
-
-### 已知限制（重要）
-- **PDF 题面**：QOJ 等网站题面在 PDF iframe 里，`bridge_read` 会自动提取；`bridge_full_read` 读不到（它只读 DOM）。
-- **bridge_screenshot 不稳定**：后台标签页可能没有渲染画面，常报 `image readback failed` 或超时。要截图看网页，用 `global_screenshot(title="Edge"/"Chrome")` 直接截窗口。
-- **文件上传不要点按钮**：点上传按钮会弹系统文件窗口，工具会拦截。直接用 `bridge_upload`。
-
-## 二、任意窗口截图（global_*）
+## Bridge 工具
 
 ```
-global_windows()                          # 列出所有可见窗口（应用名/pid/id/标题）
-global_screenshot()                       # 截最前窗口
-global_screenshot(title="Edge")           # 按标题找窗口
+bridge_status()                    # 扩展是否连接（确认一次即可）
+bridge_browsers()                  # 已连接浏览器（edge/chrome）+ 默认
+bridge_set_default(browser)        # 设置默认浏览器
+bridge_open(url)                   # 后台标签页打开（复用登录态，不抢焦点）
+bridge_tabs()                      # 列出标签页（标题/URL/id）——截图/选目标前用
+bridge_select_tab(query)           # 按 URL/标题关键词选中标签页（多匹配会消歧）
+bridge_read(selector?)             # 读正文（PDF 题面自动用 pdf.js 提取）
+bridge_full_read()                 # 简化 HTML（PDF 页面不适用）
+bridge_find(query)                 # 按名称找控件：选择器/匹配数/可见/禁用/页面
+bridge_click(selector)             # 点击（上传控件会被拦截，请用 upload）
+bridge_set_editor(text, selector?) # 设置代码编辑器，自动校验
+bridge_upload(files, selector?)    # 直接设置文件输入框，不弹窗口
+bridge_wait_for(text, states?, timeoutMs?)  # 等文字/终态，返回记录链接
+bridge_screenshot(format?, quality?, browser?, tabId?)  # 截标签页，失败给建议
+bridge_navigate(url) / bridge_eval(expr) / bridge_close()
+```
+
+所有 bridge 工具有可选 `browser: "edge" | "chrome"` 参数；结果会标明实际浏览器/页面。
+
+## 全局窗口截图
+
+```
+global_windows()
+global_screenshot()                       # 最前窗口
+global_screenshot(title="Edge")           # 按标题
 global_screenshot(pid=..., windowId=...)  # 精确定位
 ```
-不激活窗口、不抢焦点。最大值 `maxDimension` 默认 1280。
+不激活、不置顶。这是**窗口截图**，不等同于标签页截图。
 
-## 三、备用方案（一般不用，但保留）
+## 备用方案
 
-- `stealth_*`：全新隔离 Edge（无登录态，窗口最小化）——需要完全隔离时用
-- `useredge_*`：你的 Edge 独立窗口——需要可见窗口时用
-- `headless_*`：真正无窗口浏览器（无登录态，可用 headless_login 登录一次）
-- `computer_*`：桌面 AX/截图操作——需要操作非浏览器桌面应用时用
-- `screen_*`：桌面观察/放大
+- `stealth_*`：隔离 Edge（无登录态，窗口最小化）
+- `useredge_*`：你 Edge 的独立窗口（复用登录态）
+- `headless_*`：无窗口浏览器（`headless_login` 可登录一次）
+- `computer_*` / `screen_*`：桌面操作与观察
 
-## 四、依赖
-
-- cua-driver 守护进程：`cua-driver serve --grant existing-profile --no-overlay`（开机自启已注册）
-- relay：`dsh-browser-ext/relay/server.mjs`，首次调用自动启动（127.0.0.1:19988）
-- 扩展：`browser-extension/` 目录，在 Edge/Chrome 扩展页"加载解压缩的扩展"
+## 依赖
+- cua-driver 守护进程（`serve --grant existing-profile --no-overlay`）
+- relay（127.0.0.1:19988，首次调用自动启动）
+- 浏览器扩展（browser-extension 目录，Edge/Chrome 各装一次）

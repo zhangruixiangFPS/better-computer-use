@@ -33,7 +33,7 @@ import { screenObserve, screenZoom } from './lib/observe.js'
 import { stealthNavigate, stealthType, stealthClick, stealthRead, stealthClose } from './lib/stealth.js'
 import { useredgeOpen, useredgeRead, useredgeClose, useredgeRestore } from './lib/useredge.js'
 import { headlessNavigate, headlessRead, headlessEval, headlessClose, headlessLogin, headlessLoginDone } from './lib/headless.js'
-import { bridgeStatus, bridgeBrowsers, bridgeSetDefault, bridgeOpen, bridgeNavigate, bridgeRead, bridgeFullRead, bridgeEval, bridgeClick, bridgeUpload, bridgeScreenshot, bridgeSetEditor, bridgeFind, bridgeWaitFor, bridgeClose } from './lib/bridge.js'
+import { bridgeStatus, bridgeBrowsers, bridgeSetDefault, bridgeOpen, bridgeNavigate, bridgeRead, bridgeFullRead, bridgeEval, bridgeClick, bridgeUpload, bridgeScreenshot, bridgeSetEditor, bridgeFind, bridgeWaitFor, bridgeTabs, bridgeSelectTab, bridgeClose } from './lib/bridge.js'
 import {
   click, doubleClick, rightClick, typeText, key, scroll, drag, wait, listApps, launchApp,
 } from './lib/actions.js'
@@ -502,14 +502,26 @@ export function apply(ctx, config) {
     execute: wrap('bridge_set_default', async (a) => bridgeSetDefault(a.browser)),
   }))
   ctx.tools.register(defineTool({
+    name: 'bridge_tabs',
+    description: '列出当前浏览器的所有标签页（标题、URL、id、是否激活）。要截图或操作特定标签页时先用这个找到 id。',
+    parameters: { browser: { type: 'string', description: '可选：edge 或 chrome。' } }, output: OUT(),
+    execute: wrap('bridge_tabs', async (a) => bridgeTabs(a.browser)),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'bridge_select_tab',
+    description: '按 URL/标题关键词选中一个后台标签页作为当前操作目标；多个匹配时返回列表让你消歧。',
+    parameters: { query: { type: 'string', required: true }, browser: { type: 'string' } }, output: OUT(),
+    execute: wrap('bridge_select_tab', async (a) => bridgeSelectTab(a.query, a.browser)),
+  }))
+  ctx.tools.register(defineTool({
     name: 'bridge_status',
-    description: '检查浏览器扩展是否连接。',
+    description: '检查浏览器扩展是否连接。一次会话确认一次即可，后续调用正常时不必重复检查。',
     parameters: {}, output: OUT(),
     execute: wrap('bridge_status', async () => bridgeStatus()),
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_open',
-    description: '在你的浏览器后台标签页打开 URL（复用登录态，不抢焦点、不显示过程）。需先装 DSH Browser Bridge 扩展。',
+    description: '在浏览器后台标签页打开 URL（复用登录态，不抢焦点）。浏览器任务首选。',
     parameters: { url: { type: 'string', required: true, description: '目标 URL。' } }, output: OUT(),
     execute: wrap('bridge_open', async (args) => bridgeOpen(args.url)),
   }))
@@ -521,19 +533,19 @@ export function apply(ctx, config) {
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_read',
-    description: '读取后台标签页正文。PDF 题面（QOJ 等）会自动用 pdf.js 提取，直接调用即可。若正文在 PDF iframe 且提取失败，改用 global_screenshot 看画面。',
+    description: '读取当前后台标签页正文。PDF 题面（QOJ 等）自动用 pdf.js 提取。',
     parameters: { selector: { type: 'string' } }, output: OUT(),
     execute: wrap('bridge_read', async (args) => bridgeRead(args.selector)),
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_full_read',
-    description: '读取简化后的正文 HTML（去脚本/样式，保留结构），适合文档。注意：PDF iframe 里的题面读不到，请用 bridge_read。',
+    description: '读取简化正文 HTML（去脚本样式）。PDF 题面读不到，请用 bridge_read。',
     parameters: { browser: { type: 'string', description: '可选：edge 或 chrome。' } }, output: OUT(),
     execute: wrap('bridge_full_read', async (args) => bridgeFullRead(args.browser)),
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_eval',
-    description: '后台标签页执行 JS 并返回结果。',
+    description: '在后台标签页执行 JS。仅用于找不到控件、需要诊断状态或提取结构化内容，不要为常见控件反复检查 DOM。',
     parameters: { expression: { type: 'string', required: true }, browser: { type: 'string', description: '可选：edge 或 chrome。' } }, output: OUT(),
     execute: wrap('bridge_eval', async (args) => bridgeEval(args.expression)),
   }))
@@ -551,7 +563,7 @@ export function apply(ctx, config) {
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_upload',
-    description: '上传文件：直接给页面文件输入框设置本地文件，不弹系统窗口、不抢焦点。遇到文件上传【不要点上传按钮】，直接用本工具传文件路径；不传 selector 自动查找。',
+    description: '给文件输入框直接设置本地文件（不弹系统窗口）。上传时【不要点上传按钮】，直接用这个；不传 selector 自动查找。',
     parameters: {
       selector: { type: 'string', description: '可选：文件输入框 CSS 选择器；不传则自动查找页面第一个文件输入框。' },
       files: { type: 'array', items: { type: 'string' }, required: true, description: '本地文件绝对路径数组。' },
@@ -563,11 +575,12 @@ export function apply(ctx, config) {
   // 截图：保存为附件并返回图片块（模型直接看图）
   ctx.tools.register(defineTool({
     name: 'bridge_screenshot',
-    description: '截取后台标签页图。不稳定：后台标签可能无渲染画面，常报 image readback failed 或超时；失败时改用 global_screenshot(title="Edge"/"Chrome")。',
+    description: '截取指定后台标签页图（可传 tabId；不传用当前标签页）。失败会给出原因和回退建议；截整个窗口请用 global_screenshot。',
     parameters: {
       format: { type: 'string', enum: ['jpeg', 'png'], description: '可选：默认 jpeg。' },
       quality: { type: 'integer', description: '可选：jpeg 质量 1-100，默认 70。' },
       browser: { type: 'string', description: '可选：edge 或 chrome。' },
+      tabId: { type: 'integer', description: '可选：目标标签页 id（bridge_tabs 可查）；不传用当前标签页。' },
     },
     output: { ...OUT({ ...IMAGE_FIELD }), render: renderWithImage, presentationMeta: (_a, v) => v.image ? { path: String(v.image.name || 'screenshot') } : {} },
     execute: wrap('bridge_screenshot', async (args) => {
@@ -616,7 +629,7 @@ export function apply(ctx, config) {
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_set_editor',
-    description: '可靠替换页面代码编辑器内容（CodeMirror/Monaco/Ace/textarea），不用点击/剪贴板，直接设置文本并校验。提交代码到洛谷等在线判题机时用这个，不要手动全选粘贴。',
+    description: '设置代码编辑器内容（CodeMirror/Monaco/Ace/textarea），不用点击/剪贴板，写完自动校验。填代码时【首选】，不要用页面脚本模拟粘贴；已确认成功后不要重复读取全文。',
     parameters: {
       text: { type: 'string', required: true, description: '要写入的完整文本（代码）。' },
       selector: { type: 'string', description: '可选：编辑器 CSS 选择器，不传自动探测。' },
@@ -627,7 +640,7 @@ export function apply(ctx, config) {
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_find',
-    description: '按可访问名称/按钮文字/标题查找页面控件（如“提交答案”），返回匹配元素的标签、名称、CSS 选择器。控件定位优先用这个，不要猜选择器。',
+    description: '按名称/按钮文字找控件，返回选择器、匹配数量、可见/禁用状态、页面标题。按文字操作控件时【首选】这个，只有找不到或有歧义才用 bridge_eval 检查 DOM。',
     parameters: {
       query: { type: 'string', required: true, description: '控件名称关键词（支持中文）。' },
       browser: { type: 'string', description: '可选：edge 或 chrome。' },
@@ -637,15 +650,16 @@ export function apply(ctx, config) {
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_wait_for',
-    description: '等待页面出现指定文字后返回页面内容（如等“Accepted”/“Judging”结束），适合提交后等评测结果。超时返回最后页面文本，不会空手而归。',
+    description: '等待页面出现指定文字或一组终态（如 Accepted/Wrong Answer/Compilation Error），返回最终状态和记录链接。提交后等评测用这个，超时也返回最后状态。',
     parameters: {
       text: { type: 'string', required: true, description: '要等待出现的文字。' },
+      states: { type: 'array', items: { type: 'string' }, description: '可选：等待一组终态（如 Accepted/Wrong Answer），命中任一即返回。' },
       timeoutMs: { type: 'integer', description: '可选：超时毫秒，默认 60000。' },
       intervalMs: { type: 'integer', description: '可选：轮询间隔毫秒，默认 2000。' },
       browser: { type: 'string', description: '可选：edge 或 chrome。' },
     },
     output: OUT(),
-    execute: wrap('bridge_wait_for', async (a) => bridgeWaitFor(a.text, { timeoutMs:a.timeoutMs, intervalMs:a.intervalMs, browser:a.browser })),
+    execute: wrap('bridge_wait_for', async (a) => bridgeWaitFor(a.states && a.states.length ? a.states : a.text, { timeoutMs:a.timeoutMs, intervalMs:a.intervalMs, browser:a.browser })),
   }))
   ctx.logger?.info('dsh-computer-use: 19 tools registered (12 base + 5 stealth + 4 headless incl login)')
 }

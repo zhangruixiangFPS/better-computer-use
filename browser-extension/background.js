@@ -187,6 +187,8 @@ async function handleRequest(msg) {
         const fmt = params.format || 'jpeg';
         const quality = params.quality || 70;
         const tab = await new Promise((r) => chrome.tabs.get(params.tabId, r));
+        if (chrome.runtime.lastError) throw new Error('找不到标签页：' + chrome.runtime.lastError.message);
+        const tabInfo = { id: tab.id, url: tab.url, title: tab.title, windowId: tab.windowId, active: tab.active };
         const prev = await new Promise((r) => chrome.tabs.query({ active: true, currentWindow: true }, (t) => r(t[0])));
         await new Promise((r) => chrome.tabs.update(params.tabId, { active: true }, r));
         await new Promise((r) => setTimeout(r, 600));
@@ -216,15 +218,31 @@ async function handleRequest(msg) {
             await new Promise((r) => chrome.tabs.update(prev.id, { active: true }, r));
           }
         }
-        const b64 = cdpData || (String(dataUrl).split(',')[1] || '');
-        if (!b64) throw new Error('截图返回空数据');
-        result = { ok: true, data: b64, mime: fmt === 'png' ? 'image/png' : 'image/jpeg' };
+        const b64 = cdpData || (String(dataUrl || '').split(',')[1] || '');
+        if (!b64) throw new Error('截图失败：后台标签页没有可渲染画面（image readback failed）。请改用 global_screenshot(title="浏览器名") 截取目标窗口。');
+        result = { ok: true, data: b64, mime: fmt === 'png' ? 'image/png' : 'image/jpeg', tab: tabInfo };
         break;
       }
       case 'close_tab': await closeTab(params.tabId); result = { ok: true }; break;
       case 'list_tabs': {
         const tabs = await new Promise((r) => chrome.tabs.query({}, r));
         result = { ok: true, tabs: tabs.map((t) => ({ id: t.id, title: t.title, url: t.url, active: t.active })) };
+        break;
+      }
+      case 'find_tab': {
+        // Find a tab by URL/title substring; optionally select it as the current bridge tab.
+        const tabs = await new Promise((r) => chrome.tabs.query({}, r));
+        const q = String(params.query || '').toLowerCase();
+        const matches = tabs.filter((t) =>
+          String(t.url || '').toLowerCase().includes(q) || String(t.title || '').toLowerCase().includes(q));
+        result = { ok: true, count: matches.length,
+          tabs: matches.slice(0, 20).map((t) => ({ id: t.id, title: t.title, url: t.url, active: t.active })) };
+        break;
+      }
+      case 'select_tab': {
+        const tab = await new Promise((r) => chrome.tabs.get(Number(params.tabId), r));
+        if (chrome.runtime.lastError) throw new Error('找不到标签页：' + chrome.runtime.lastError.message);
+        result = { ok: true, tab: { id: tab.id, title: tab.title, url: tab.url, windowId: tab.windowId } };
         break;
       }
       default: result = { ok: false, error: 'unknown_method: ' + method };
