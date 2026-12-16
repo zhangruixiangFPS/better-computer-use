@@ -522,20 +522,20 @@ export function apply(ctx, config) {
   ctx.tools.register(defineTool({
     name: 'bridge_open',
     description: '在浏览器后台标签页打开 URL（复用登录态，不抢焦点）。浏览器任务首选。',
-    parameters: { url: { type: 'string', required: true, description: '目标 URL。' } }, output: OUT(),
-    execute: wrap('bridge_open', async (args) => bridgeOpen(args.url)),
+    parameters: { url: { type: 'string', required: true, description: '目标 URL。' }, browser: { type: 'string', description: '可选：edge 或 chrome。' } }, output: OUT(),
+    execute: wrap('bridge_open', async (args) => bridgeOpen(args.url, args.browser)),
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_navigate',
     description: '后台标签页导航到 URL。',
     parameters: { url: { type: 'string', required: true }, browser: { type: 'string', description: '可选：edge 或 chrome。' } }, output: OUT(),
-    execute: wrap('bridge_navigate', async (args) => bridgeNavigate(args.url)),
+    execute: wrap('bridge_navigate', async (args) => bridgeNavigate(args.url, args.browser)),
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_read',
     description: '读取当前后台标签页正文。PDF 题面（QOJ 等）自动用 pdf.js 提取。',
     parameters: { selector: { type: 'string' } }, output: OUT(),
-    execute: wrap('bridge_read', async (args) => bridgeRead(args.selector)),
+    execute: wrap('bridge_read', async (args) => bridgeRead(args.selector, args.browser)),
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_full_read',
@@ -547,13 +547,13 @@ export function apply(ctx, config) {
     name: 'bridge_eval',
     description: '在后台标签页执行 JS。仅用于找不到控件、需要诊断状态或提取结构化内容，不要为常见控件反复检查 DOM。',
     parameters: { expression: { type: 'string', required: true }, browser: { type: 'string', description: '可选：edge 或 chrome。' } }, output: OUT(),
-    execute: wrap('bridge_eval', async (args) => bridgeEval(args.expression)),
+    execute: wrap('bridge_eval', async (args) => bridgeEval(args.expression, args.browser)),
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_click',
     description: '点击后台标签页元素（CSS 选择器）。',
     parameters: { selector: { type: 'string', required: true }, browser: { type: 'string', description: '可选：edge 或 chrome。' } }, output: OUT(),
-    execute: wrap('bridge_click', async (args) => bridgeClick(args.selector)),
+    execute: wrap('bridge_click', async (args) => bridgeClick(args.selector, args.browser)),
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_close',
@@ -570,7 +570,7 @@ export function apply(ctx, config) {
       browser: { type: 'string', description: '可选：edge 或 chrome。' },
     },
     output: OUT(),
-    execute: wrap('bridge_upload', async (args) => bridgeUpload(args.selector, args.files)),
+    execute: wrap('bridge_upload', async (args) => bridgeUpload(args.selector, args.files, args.browser)),
   }))
   // 截图：保存为附件并返回图片块（模型直接看图）
   ctx.tools.register(defineTool({
