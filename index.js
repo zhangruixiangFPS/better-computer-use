@@ -35,7 +35,7 @@ import { useredgeOpen, useredgeRead, useredgeClose, useredgeRestore } from './li
 import { headlessNavigate, headlessRead, headlessEval, headlessClose, headlessLogin, headlessLoginDone } from './lib/headless.js'
 import { bridgeStatus, bridgeBrowsers, bridgeSetDefault, bridgeOpen, bridgeNavigate, bridgeRead, bridgeFullRead, bridgeEval, bridgeClick, bridgeUpload, bridgeScreenshot, bridgeSetEditor, bridgeFind, bridgeWaitFor, bridgeTabs, bridgeSelectTab, bridgeClose } from './lib/bridge.js'
 import {
-  click, doubleClick, rightClick, typeText, key, scroll, drag, wait, listApps, launchApp,
+  click, doubleClick, rightClick, typeText, copyFromFile, key, scroll, drag, wait, listApps, launchApp,
 } from './lib/actions.js'
 import { guard } from './lib/guard.js'
 import { globalWindows, globalScreenshot } from './lib/globalshot.js'
@@ -271,6 +271,43 @@ export function apply(ctx, config) {
     },
     output: OUT(),
     execute: wrap('computer_type', (args, cfg2, exec) => typeText(args, cfg2, {
+      approval: ctx.approval,
+      agent: exec?.agent,
+      signal: exec?.signal,
+      foreground: args.foreground === true,
+      backgroundOnly: cfg2.backgroundOnly,
+    })),
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'copy_from_file',
+    description:
+      '直接将本地文本文件的内容粘贴到所选位置（与 computer_type 相同的输入管线）。' +
+      '先读取 path 指定的文件，再把内容输入到 element 对应的元素或当前焦点。' +
+      '必须先 screen_observe 建立快照；密码框与危险目标受同一安全护栏约束。' +
+      '二进制文件（含 NUL 字节）会被拒绝；可用 maxBytes 限制粘贴长度。',
+    parameters: {
+      path: {
+        type: 'string',
+        required: true,
+        description: '本地文本文件路径。支持绝对路径、~ 开头（用户主目录）或相对当前工作目录的路径。',
+      },
+      element: {
+        type: 'integer',
+        description: '可选：screen_observe 输出的元素编号；不传则输入到当前焦点。',
+      },
+      maxBytes: {
+        type: 'integer',
+        description: '可选：最多粘贴的 UTF-8 字节数，超出部分截断；不传则不限制。',
+      },
+      ...FOREGROUND_PARAM,
+    },
+    output: OUT({
+      file: { type: 'string' },
+      bytes: { type: 'integer' },
+      truncated: { type: 'boolean' },
+    }),
+    execute: wrap('copy_from_file', (args, cfg2, exec) => copyFromFile(args, cfg2, {
       approval: ctx.approval,
       agent: exec?.agent,
       signal: exec?.signal,

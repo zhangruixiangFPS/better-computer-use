@@ -100,6 +100,7 @@ flowchart LR
 | `computer_double_click` | 双击元素或坐标 | `element` 或 `x,y` |
 | `computer_right_click` | 右键点击元素或坐标 | `element` 或 `x,y` |
 | `computer_type` | 向焦点或指定元素输入文本 | `text`, 可选 `element` |
+| `copy_from_file` | 直接将本地文本文件的内容粘贴到所选位置 | `path`, 可选 `element`、`maxBytes` |
 | `computer_key` | 发送按键或快捷键 | `key`，例如 `return`、`cmd+c` |
 | `computer_scroll` | 在目标窗口滚动 | `direction`, `amount`, 可选 `element` |
 | `computer_drag` | 拖拽窗口中的区域 | `from_x`, `from_y`, `to_x`, `to_y` |
@@ -482,6 +483,7 @@ On Windows, the official installer layout is also detected automatically at
 | `computer_double_click` | Double-click an element or coordinate | `element` or `x,y` |
 | `computer_right_click` | Right-click an element or coordinate | `element` or `x,y` |
 | `computer_type` | Type into the focused or selected field | `text`, optional `element` |
+| `copy_from_file` | Paste the contents of a local text file into the selected location | `path`, optional `element`, `maxBytes` |
 | `computer_key` | Send a key or shortcut | `key`, e.g. `return`, `cmd+c` |
 | `computer_scroll` | Scroll a target window | `direction`, `amount`, optional `element` |
 | `computer_drag` | Drag between screenshot coordinates | `from_x`, `from_y`, `to_x`, `to_y` |
