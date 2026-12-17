@@ -1,7 +1,7 @@
 {
     "name":  "dsh-computer-use",
-    "version":  "0.8.0-copyfile",
-    "description":  "Computer Use 插件：虚拟鼠标真人操作 + 原生视觉模型接入（deepseek-v4-flash-vision-exp 直读截图），screen_observe 等模型友好工具，新增 copy_from_file 直接从文件粘贴内容",
+    "version":  "0.9.0-tabs",
+    "description":  "Computer Use 插件：虚拟鼠标真人操作 + 原生视觉模型接入（deepseek-v4-flash-vision-exp 直读截图），copy_from_file 从文件粘贴，bridge_select_tab 按 id 直选标签页，后台截图不激活标签页",
     "type":  "module",
     "main":  "index.js",
     "license":  "MIT",

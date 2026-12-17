@@ -180,47 +180,49 @@ async function handleRequest(msg) {
         break;
       }
       case 'screenshot': {
-        // CDP Page.captureScreenshot needs a rendered surface; background tabs have none.
-        // Use chrome.tabs.captureVisibleTab: temporarily select the tab, capture, then restore
-        // the previously active tab. The browser WINDOW itself is never activated/focused,
-        // so the user does not see anything.
+        // 后台截图：目标标签页保持未激活，不切换、不抢焦点。
+        // 优先用 CDP Page.captureScreenshot（fromSurface:false 使用离屏表面，后台标签页可用）。
+        // 只有 CDP 明确失败时才回退到"临时激活→截→恢复"，并在结果里标注 activated=true。
         const fmt = params.format || 'jpeg';
         const quality = params.quality || 70;
         const tab = await new Promise((r) => chrome.tabs.get(params.tabId, r));
         if (chrome.runtime.lastError) throw new Error('找不到标签页：' + chrome.runtime.lastError.message);
         const tabInfo = { id: tab.id, url: tab.url, title: tab.title, windowId: tab.windowId, active: tab.active };
-        const prev = await new Promise((r) => chrome.tabs.query({ active: true, currentWindow: true }, (t) => r(t[0])));
-        await new Promise((r) => chrome.tabs.update(params.tabId, { active: true }, r));
-        await new Promise((r) => setTimeout(r, 600));
-        let dataUrl;
-        let cdpData = null;
+        const shotParams = { format: fmt === 'png' ? 'png' : 'jpeg', quality: fmt === 'png' ? undefined : quality };
+        let b64 = null;
+        let activated = false;
+
+        // 路径 A：纯后台 CDP 截图（不激活标签页）。
         try {
+          await cdp(params.tabId, 'Page.enable');
+          const r = await Promise.race([
+            cdp(params.tabId, 'Page.captureScreenshot', { ...shotParams, fromSurface: false, captureBeyondViewport: false }),
+            new Promise((_, rej) => setTimeout(() => rej(new Error('CDP 截图超时')), 8000)),
+          ]);
+          if (r && r.data) b64 = r.data;
+        } catch (e) { log('后台 CDP 截图失败，尝试回退：', e.message); }
+
+        // 路径 B：回退——临时激活标签页截图，随后恢复原活动标签页。
+        if (!b64) {
+          const prev = await new Promise((r) => chrome.tabs.query({ active: true, currentWindow: true }, (t) => r(t[0])));
+          if (!tab.active) {
+            await new Promise((r) => chrome.tabs.update(params.tabId, { active: true }, r));
+            activated = true;
+          }
           try {
-            dataUrl = await new Promise((resolve, reject) => {
-              chrome.tabs.captureVisibleTab(tab.windowId, { format: fmt === 'png' ? 'png' : 'jpeg', quality: fmt === 'png' ? undefined : quality }, (u) => {
-                if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
-                resolve(u);
-              });
-            });
-          } catch (capErr) {
-            // Chrome sometimes fails captureVisibleTab with "image readback failed".
-            // Fallback: CDP screenshot on the now-active tab (surface is rendered).
-            await cdp(params.tabId, 'Page.enable');
             const r = await Promise.race([
-              cdp(params.tabId, 'Page.captureScreenshot', { format: fmt === 'png' ? 'png' : 'jpeg', quality: fmt === 'png' ? undefined : quality, fromSurface: true, captureBeyondViewport: false }),
+              cdp(params.tabId, 'Page.captureScreenshot', { ...shotParams, fromSurface: true, captureBeyondViewport: false }),
               new Promise((_, rej) => setTimeout(() => rej(new Error('CDP 截图超时')), 8000)),
             ]);
-            cdpData = r.data;
-          }
-        } finally {
-          // Restore the previously active tab (best effort).
-          if (prev && prev.id !== params.tabId) {
-            await new Promise((r) => chrome.tabs.update(prev.id, { active: true }, r));
+            if (r && r.data) b64 = r.data;
+          } finally {
+            if (activated && prev && prev.id !== params.tabId) {
+              await new Promise((r) => chrome.tabs.update(prev.id, { active: true }, r));
+            }
           }
         }
-        const b64 = cdpData || (String(dataUrl || '').split(',')[1] || '');
-        if (!b64) throw new Error('截图失败：后台标签页没有可渲染画面（image readback failed）。请改用 global_screenshot(title="浏览器名") 截取目标窗口。');
-        result = { ok: true, data: b64, mime: fmt === 'png' ? 'image/png' : 'image/jpeg', tab: tabInfo };
+        if (!b64) throw new Error('截图失败：标签页没有可渲染画面。请改用 global_screenshot(title="浏览器名") 截取目标窗口。');
+        result = { ok: true, data: b64, mime: fmt === 'png' ? 'image/png' : 'image/jpeg', tab: tabInfo, activated };
         break;
       }
       case 'close_tab': await closeTab(params.tabId); result = { ok: true }; break;

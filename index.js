@@ -546,9 +546,17 @@ export function apply(ctx, config) {
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_select_tab',
-    description: '按 URL/标题关键词选中一个后台标签页作为当前操作目标；多个匹配时返回列表让你消歧。',
-    parameters: { query: { type: 'string', required: true }, browser: { type: 'string' } }, output: OUT(),
-    execute: wrap('bridge_select_tab', async (a) => bridgeSelectTab(a.query, a.browser)),
+    description:
+      '选中一个后台标签页作为当前操作目标（后续 bridge_read/click/eval/screenshot 都作用于它）。' +
+      '首选传 tabId（bridge_tabs 输出的 id），零歧义、无需截图；也可传 query 按 URL/标题关键词匹配，多个匹配时返回列表让你消歧。' +
+      '注意：bridge 的所有操作都针对已选中的后台标签页，不要在截图里点标签栏来切页。',
+    parameters: {
+      query: { type: 'string', description: '按 URL/标题关键词匹配（与 tabId 二选一，传了 tabId 则忽略）。' },
+      tabId: { type: 'integer', description: '要选中的标签页 id（来自 bridge_tabs）。按 id 直选最快最准。' },
+      browser: { type: 'string', description: '可选：edge 或 chrome。' },
+    },
+    output: OUT(),
+    execute: wrap('bridge_select_tab', async (a) => bridgeSelectTab(a.query, a.browser, a.tabId)),
   }))
   ctx.tools.register(defineTool({
     name: 'bridge_status',
@@ -612,7 +620,7 @@ export function apply(ctx, config) {
   // 截图：保存为附件并返回图片块（模型直接看图）
   ctx.tools.register(defineTool({
     name: 'bridge_screenshot',
-    description: '截取指定后台标签页图（可传 tabId；不传用当前标签页）。失败会给出原因和回退建议；截整个窗口请用 global_screenshot。',
+    description: '截取指定后台标签页图（可传 tabId；不传用当前标签页）。后台截图：目标标签页保持未激活，不切换、不抢焦点（极少数情况下会临时激活再恢复，结果会标注）。失败会给出原因和回退建议；截整个窗口请用 global_screenshot。',
     parameters: {
       format: { type: 'string', enum: ['jpeg', 'png'], description: '可选：默认 jpeg。' },
       quality: { type: 'integer', description: '可选：jpeg 质量 1-100，默认 70。' },
@@ -621,7 +629,7 @@ export function apply(ctx, config) {
     },
     output: { ...OUT({ ...IMAGE_FIELD }), render: renderWithImage, presentationMeta: (_a, v) => v.image ? { path: String(v.image.name || 'screenshot') } : {} },
     execute: wrap('bridge_screenshot', async (args) => {
-      const shot = await bridgeScreenshot(args.format, args.quality, args.browser)
+      const shot = await bridgeScreenshot(args.format, args.quality, args.browser, args.tabId)
       if (!shot.ok) return { ok: false, result: shot.result }
       const attachments = ctx.get?.('attachments')
       if (!attachments) return { ok: false, result: '当前环境未挂载 attachments，无法返回图片。' }
