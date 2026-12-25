@@ -48,8 +48,7 @@ window.__ModuleLoader__.load({
         for (const key of TOOLS) {
           ctx.slots.inject('tool.call.toolview', () =>
             ctx.slots.register(
-              { name: 'tool.call.toolview', key, locale: NS,
-                children: { 'tool.call.images': { kind: 'single', scope: 'session' } } },
+              { name: 'tool.call.toolview', key, locale: NS },
               ScreenshotToolView
             )
           );
